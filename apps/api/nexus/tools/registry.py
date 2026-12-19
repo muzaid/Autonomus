@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from nexus.models import Tool
 from nexus.integrations import github, slack, web_search
-from nexus.tools import email_tool, local_tools, web, workspace_tools
+from nexus.tools import business_tools, email_tool, local_tools, web, workspace_tools
 from nexus.tools.base import ToolSpec
 
 TOOLS: dict[str, ToolSpec] = {
@@ -26,6 +26,14 @@ TOOLS: dict[str, ToolSpec] = {
             input_model=workspace_tools.SearchKnowledgeInput, output_model=workspace_tools.SearchKnowledgeOutput,
             risk_tier="T0", required_permissions=("memory:read",), handler=workspace_tools.search_knowledge,
             uses_db=True, consequence="Search workspace knowledge for '{query}'",
+        ),
+        ToolSpec(
+            name="business_snapshot",
+            description="Read the Business Hub: business profile, KPIs with targets and recent values, pipeline "
+                        "totals and open deals. Read-only. Treat it as the business's own records, not estimates.",
+            input_model=business_tools.SnapshotInput, output_model=business_tools.SnapshotOutput, risk_tier="T0",
+            required_permissions=("business:read",), handler=business_tools.handle, uses_db=True,
+            consequence="Read the Business Hub (profile, KPIs, pipeline)",
         ),
         ToolSpec(
             name="save_draft",

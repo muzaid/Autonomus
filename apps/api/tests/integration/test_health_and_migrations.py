@@ -59,3 +59,53 @@ def test_api_timestamps_are_timezone_aware(client, owner):
     assert me["created_at"].endswith(("+00:00", "Z")), me["created_at"]
     sessions = client.get("/api/v1/users/me/sessions", headers=bearer(owner["access_token"])).json()
     assert sessions[0]["expires_at"].endswith(("+00:00", "Z"))
+
+
+def test_sqlite_migrations_keep_existing_rows(tmp_path):
+    """On SQLite, Alembic rebuilds a table to add a column. With foreign keys on, dropping the old
+    table used to cascade-delete every row referencing it (tasks, approvals, ...). Upgrading over
+    existing data must keep it."""
+    import os
+    import uuid as _uuid
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+
+    from tests.conftest import API_DIR
+
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    cfg = Config(os.path.join(API_DIR, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(API_DIR, "migrations"))
+    cfg.attributes["database_url"] = url
+    command.upgrade(cfg, "0005")  # before goals gained automation_id
+    ids = {k: _uuid.uuid4().hex for k in ("ws", "role", "user", "goal", "task")}
+    eng = create_engine(url)
+
+    def insert(c, table: str, values: dict) -> None:
+        """Insert a row, filling any other NOT NULL column without a default from its type."""
+        row = dict(values)
+        for _, name, typ, notnull, default, pk in c.execute(text(f"PRAGMA table_info({table})")).fetchall():
+            if name in row or not notnull or default is not None or pk:
+                continue
+            t = (typ or "").upper()
+            row[name] = (0 if any(x in t for x in ("INT", "BOOL", "FLOAT", "REAL", "NUM"))
+                         else "2026-01-01 00:00:00" if any(x in t for x in ("DATE", "TIME"))
+                         else "{}" if "JSON" in t else "x")
+        cols = ", ".join(row)
+        c.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({', '.join(':' + k for k in row)})"), row)
+
+    with eng.begin() as c:
+        insert(c, "workspaces", {"id": ids["ws"], "name": "W"})
+        insert(c, "roles", {"id": ids["role"], "name": "owner"})
+        insert(c, "users", {"id": ids["user"], "workspace_id": ids["ws"], "email": "a@b.c", "role_id": ids["role"]})
+        insert(c, "goals", {"id": ids["goal"], "workspace_id": ids["ws"], "owner_id": ids["user"], "status": "verified"})
+        insert(c, "tasks", {"id": ids["task"], "workspace_id": ids["ws"], "goal_id": ids["goal"], "status": "verified"})
+    eng.dispose()
+    command.upgrade(cfg, "head")
+    eng = create_engine(url)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM tasks")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM goals")).scalar() == 1
+        assert c.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+    eng.dispose()

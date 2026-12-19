@@ -9,8 +9,9 @@ human approval for sensitive actions, memory, voice and a cloud + local hybrid r
 > a deterministic policy gate and human approvals tied to the exact action; an interactive agent map;
 > memory and knowledge with keyword and semantic search; a voice assistant with safety checks; paired
 > local nodes running signed, leased jobs; integrations (email, web search, GitHub, Slack); scheduled
-> automations; and Prometheus metrics. It has been tested on SQLite and on PostgreSQL 18 + Redis 8,
-> including browser end-to-end tests. Business Operations is **not built**. Docker images and live
+> automations; a Business Operations hub (profile, KPIs, pipeline, weekly operating report); and Prometheus
+> metrics. It has been tested on SQLite and on PostgreSQL 18 + Redis 8, including browser end-to-end
+> tests. Docker images and live
 > third-party services have **not** been run on the build machine. [BUILD_STATUS.md](BUILD_STATUS.md)
 > says exactly what works and how it was tested.
 
@@ -132,6 +133,7 @@ Agents act only through tools defined in [nexus/tools/registry.py](apps/api/nexu
 | Tool | Tier | What happens | Who can use it |
 |---|---|---|---|
 | `web_fetch` | T0 read-only | Runs automatically. Only public http/https pages on ports 80/443, re-checked on every redirect, with size and time limits | Research |
+| `business_snapshot` | T0 read-only | Runs automatically. The business profile, KPIs and pipeline (no contact details) | Business, Operations, Data analyst |
 | `search_knowledge` | T0 read-only | Runs automatically. Searches workspace documents plus the goal owner's own memories | All specialists |
 | `save_draft` | T1 reversible | Runs automatically. Saves a draft to the knowledge base | Most specialists |
 | `web_search` | T0 read-only | Runs automatically once **Web search** is connected (Brave, Tavily or SearXNG) | Research, Business |
@@ -349,6 +351,34 @@ setting it up in the app takes over for that workspace.
 `NEW,OLD`). Everything stays readable, and credentials saved from then on use the new key. Re-save each
 integration (no need to re-enter credentials: saving re-encrypts them) before removing the old key. If the key is
 lost, the connection test reports that the saved credentials can't be decrypted; enter them again.
+
+## Business Operations
+
+**Business Operations** gives agents and people one shared, factual picture of the business. Nothing on
+it is estimated or written by a model:
+
+- **Business profile:** what the business does, its customers, offerings, operating rhythm and main
+  currency. Agents read it as context.
+- **KPIs:** you define each one (unit, target, whether higher or lower is better, weekly or monthly) and
+  record values for dates. Cards show the latest value, the change since the previous one, whether it's on
+  target, and a trend line.
+- **Pipeline:** a deal board (lead → qualified → proposal → negotiation → won / lost) with values, next
+  steps and due dates. Every stage change is recorded. Totals stay per currency and are never weighted by a
+  guessed probability.
+- **Weekly operating report:** built from what the database shows for the last 7, 14 or 30 days:
+  - decisions needed (pending approvals, plans to review, questions to answer, KPIs off target or not
+    updated, overdue deal steps)
+  - goals finished, KPI movements, deals won and lost, approval decisions and automation runs
+  Download it as Markdown or save it as a draft in the Knowledge Base.
+- **Agents:** they read all of this through the `business_snapshot` tool (without contact names or emails)
+  and never change it.
+- **Permissions:**
+  - `business:read`: anyone.
+  - `business:write` (members and up): record KPI values and add or move deals.
+  - `business:manage` (operators and owners): edit the profile, define KPIs and delete records.
+
+Calendars (marketing, meetings) need a calendar connection, which isn't available yet. The pipeline is
+built in; no CRM is connected.
 
 ## Automations
 

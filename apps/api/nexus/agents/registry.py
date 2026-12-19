@@ -143,7 +143,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "recommendations. Label assumptions explicitly; never guarantee outcomes or invent business data."
             ),
             capabilities=["business_planning", "kpis", "recommendations"],
-            allowed_tools=["web_search", "search_knowledge", "save_draft"],
+            allowed_tools=["web_search", "search_knowledge", "save_draft", "business_snapshot"],
         ),
         AgentSpec(
             name="operations",
@@ -156,7 +156,7 @@ AGENTS: dict[str, AgentSpec] = {
             ),
             capabilities=["scheduling", "project_management", "workflow_design"],
             allowed_tools=["search_knowledge", "save_draft", "delete_document", "local_list_files", "local_read_file",
-                           "local_write_file", "github_list_issues", "github_create_issue"],
+                           "local_write_file", "github_list_issues", "github_create_issue", "business_snapshot"],
         ),
         AgentSpec(
             name="developer",
@@ -197,7 +197,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "write analytical reports. Only use numbers that appear in the provided data; show calculations."
             ),
             capabilities=["data_analysis", "statistics", "reporting"],
-            allowed_tools=["search_knowledge", "save_draft", "local_list_files", "local_read_file"],
+            allowed_tools=["search_knowledge", "save_draft", "local_list_files", "local_read_file", "business_snapshot"],
         ),
         AgentSpec(
             name="security_policy",

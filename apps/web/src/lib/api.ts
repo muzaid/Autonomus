@@ -671,3 +671,83 @@ export const automationsApi = {
       `/api/v1/automations/${id}/run`, json("POST", {})),
   remove: (id: string) => api<void>(`/api/v1/automations/${id}`, { method: "DELETE" }),
 };
+
+// ---------------------------------------------------------------- business hub
+
+export type BusinessProfile = {
+  business_name: string;
+  description: string;
+  customers: string;
+  offerings: string;
+  operating_cadence: string;
+  currency: string;
+  updated_at: string | null;
+  set: boolean;
+};
+export type KpiStatus = "on_track" | "off_track" | "no_target" | "no_data";
+export type Kpi = {
+  id: string;
+  name: string;
+  description: string;
+  unit: string;
+  direction: "up" | "down";
+  target: number | null;
+  cadence: "weekly" | "monthly";
+  archived: boolean;
+  latest: { value: number; period_end: string; note: string } | null;
+  previous: { value: number; period_end: string } | null;
+  change: number | null;
+  status: KpiStatus;
+  history: { id: string; value: number; period_end: string; note: string; source: string }[];
+};
+export type DealStage = "lead" | "qualified" | "proposal" | "negotiation" | "won" | "lost";
+export type Deal = {
+  id: string;
+  title: string;
+  company: string;
+  contact_name: string;
+  contact_email: string;
+  stage: DealStage;
+  value: number | null;
+  currency: string;
+  owner: { id: string; display_name: string } | null;
+  next_step: string;
+  next_step_due: string | null;
+  overdue: boolean;
+  notes: string;
+  closed_at: string | null;
+  updated_at: string;
+};
+export type PipelineSummary = {
+  stages: Record<DealStage, { count: number; value: Record<string, number> }>;
+  open_count: number;
+  open_value: Record<string, number>;
+  overdue_next_steps: number;
+};
+export type BusinessDecision = { kind: string; text: string; id: string; since: string | null };
+export type BusinessOverview = {
+  profile: BusinessProfile;
+  kpis: Kpi[];
+  pipeline: PipelineSummary;
+  decisions: BusinessDecision[];
+  goals: { active: number; finished_this_week: number; verified_this_week: number };
+  drafts: { id: string; title: string; kind: string; agent: string | null; updated_at: string }[];
+};
+export type KpiInput = { name: string; description?: string; unit?: string; direction?: "up" | "down"; target?: number | null; cadence?: "weekly" | "monthly" };
+export type DealInput = Partial<Omit<Deal, "id" | "owner" | "overdue" | "closed_at" | "updated_at">> & { title?: string };
+
+export const businessApi = {
+  overview: () => api<BusinessOverview>("/api/v1/business/overview"),
+  saveProfile: (b: Partial<BusinessProfile>) => api<BusinessProfile>("/api/v1/business/profile", json("PUT", b)),
+  kpis: () => api<Kpi[]>("/api/v1/business/kpis"),
+  createKpi: (b: KpiInput) => api<Kpi>("/api/v1/business/kpis", json("POST", b)),
+  updateKpi: (id: string, b: Partial<KpiInput> & { archived?: boolean }) => api<Kpi>(`/api/v1/business/kpis/${id}`, json("PATCH", b)),
+  recordValue: (id: string, b: { value: number; period_end?: string; note?: string }) =>
+    api<Kpi>(`/api/v1/business/kpis/${id}/values`, json("POST", b)),
+  deals: () => api<{ stages: DealStage[]; deals: Deal[]; summary: PipelineSummary }>("/api/v1/business/deals"),
+  createDeal: (b: DealInput) => api<Deal>("/api/v1/business/deals", json("POST", b)),
+  updateDeal: (id: string, b: DealInput) => api<Deal>(`/api/v1/business/deals/${id}`, json("PATCH", b)),
+  deleteDeal: (id: string) => api<void>(`/api/v1/business/deals/${id}`, { method: "DELETE" }),
+  report: (days = 7) => api<{ report: unknown; markdown: string }>(`/api/v1/business/report?days=${days}`),
+  saveReport: (days = 7) => api<{ document_id: string; title: string }>(`/api/v1/business/report/save?days=${days}`, json("POST", {})),
+};

@@ -3,6 +3,7 @@
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from nexus.models.business import BusinessProfile, Deal, DealStageChange, Kpi, KpiValue
 from nexus.models.agents import Agent, AgentExecution, Approval, Tool, ToolExecution
 from nexus.models.identity import AuthSession, Permission, Role, User, Workspace, role_permissions
 from nexus.models.platform import (
@@ -50,13 +51,18 @@ __all__ = [
     "AuditLog",
     "Automation",
     "AutomationRun",
+    "BusinessProfile",
     "AuthSession",
     "Conversation",
+    "Deal",
+    "DealStageChange",
     "Goal",
     "ImmutableRecordError",
     "Integration",
     "IntegrationSecret",
     "JobLease",
+    "Kpi",
+    "KpiValue",
     "KnowledgeChunk",
     "KnowledgeDocument",
     "LocalNode",

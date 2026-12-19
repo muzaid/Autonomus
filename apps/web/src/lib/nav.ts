@@ -10,7 +10,7 @@ export const NAV: NavItem[] = [
   { slug: "agents", label: "Agent Center", href: "/app/agents", summary: "Agents, status and the live agent map" },
   { slug: "tasks", label: "Task Manager", href: "/app/tasks", summary: "Task queue, timelines and retries" },
   { slug: "projects", label: "Projects", href: "/app/projects", summary: "Goals, projects and milestones" },
-  { slug: "business", label: "Business Operations", href: "/app/business", phase: 8, summary: "KPIs, pipeline and reports" },
+  { slug: "business", label: "Business Operations", href: "/app/business", summary: "KPIs, pipeline and reports" },
   { slug: "research", label: "Research", href: "/app/research", summary: "Source-backed research reports" },
   { slug: "knowledge", label: "Knowledge Base", href: "/app/knowledge", summary: "Documents and memory" },
   { slug: "automations", label: "Automations", href: "/app/automations", summary: "Goals that run on a schedule" },

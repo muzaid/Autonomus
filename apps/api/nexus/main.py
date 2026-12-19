@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from nexus import __version__
 from nexus.api.routes import (
-    agents, approvals, audit, auth, automations, conversations, goals, health, integrations, knowledge, nodes,
+    agents, approvals, audit, auth, automations, business, conversations, goals, health, integrations, knowledge, nodes,
     tasks, users, voice, ws,
 )
 from nexus.core.config import get_settings
@@ -128,6 +128,7 @@ def create_app() -> FastAPI:
     v1.include_router(nodes.router)
     v1.include_router(integrations.router)
     v1.include_router(automations.router)
+    v1.include_router(business.router)
     v1.include_router(ws.router)
     app.include_router(v1)
 

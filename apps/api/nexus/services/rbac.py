@@ -32,6 +32,9 @@ PERMISSIONS: dict[str, str] = {
     "knowledge:write": "Upload knowledge documents",
     "integrations:read": "View integrations",
     "integrations:manage": "Configure and revoke integrations",
+    "business:read": "View the Business Hub (profile, KPIs, pipeline, reports)",
+    "business:write": "Record KPI values and add or move deals",
+    "business:manage": "Edit the business profile, define KPIs and delete business records",
     "nodes:read": "View local nodes",
     "nodes:manage": "Enroll, revoke and scope local nodes",
     # Tool permissions: an agent may use a tool only if the human who owns the goal holds these.
@@ -60,12 +63,15 @@ _MEMBER = {
     "knowledge:write",
     "integrations:read",
     "nodes:read",
+    "business:read",
+    "business:write",
     "tools:web",
     "tools:drafts",
     "tools:connected_read",
 }
 _OPERATOR = _MEMBER | {"tasks:write", "approvals:decide", "users:read", "audit:read", "tools:send_external",
-                       "system:kill_switch", "tools:local_read", "tools:local_write"}
+                       "system:kill_switch", "tools:local_read", "tools:local_write",
+                       "business:manage"}
 
 SYSTEM_ROLES: dict[str, tuple[str, set[str]]] = {
     "owner": ("Owner / super admin: full workspace control", _ALL),

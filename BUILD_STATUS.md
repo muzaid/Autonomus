@@ -1,8 +1,27 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · Phase 8 (Production readiness) complete: all phases built. Not run here: Docker images, live third-party services (see each phase)_
+_Last updated: 2026-12-19 · All phases built, plus the Business Operations hub. Not run here: Docker images, live third-party services (see each phase)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Business Operations hub (after Phase 8)
+
+| Area | Status | Notes |
+|---|---|---|
+| Business profile (shared with agents as context) | ✅ | Secret guard applies |
+| KPIs: definitions (unit, target, direction, cadence), dated values, on/off-target status, change, trend line, history | ✅ | Values are recorded by people only. Future dates and non-finite numbers are refused |
+| Deal pipeline: six stages, values per currency, owner, next step with due date and overdue flag; every stage change recorded | ✅ | Totals aren't weighted by any probability |
+| Weekly operating report (7, 14 or 30 days) built from goals, approvals, KPI values, deal stage changes and automation runs, with "decisions needed"; Markdown download; save as draft | ✅ | No model-written text |
+| `business_snapshot` tool (T0) for the Business, Operations and Data analyst agents | ✅ | Test: contact names and emails never reach the agent |
+| Permissions `business:read` / `business:write` / `business:manage` | ✅ | Tested: members can record values and move deals, but can't define KPIs or delete |
+| Page: Overview, Pipeline, KPIs, Weekly report and Business profile tabs | ✅ | Verified in the browser pane: added a KPI and two values, added a deal and moved it to Won, saved the report as a draft |
+| **Bug fix (migrations since Phase 1):** on SQLite, any migration that rebuilt a table deleted every row referencing it (migration 0006 rebuilt `goals` and deleted all tasks, approvals and their tool records) | ✅ | Migrations now switch SQLite foreign keys off and run `foreign_key_check` afterwards. A regression test upgrades a database that has data. PostgreSQL was never affected. **The local dev database already lost its earlier task history** (test data only) |
+| Calendars (marketing, meetings) | ⛔ | Needs a calendar connection (OAuth), which isn't built |
+
+Test results: backend **267 passed, 2 skipped** on SQLite and **269 passed** on PostgreSQL 18 + Redis 8
+(new: 6 Business Hub tests and 1 migration regression test). Frontend `vitest` **27 passed** (4 new
+formatting tests); `eslint`, `tsc` and `next build` clean. Playwright: 4 passed. Migration 0008 applied to
+the dev database.
 
 ## Definition of Done (first complete release)
 
@@ -44,7 +63,7 @@ Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ n
 | Production-mode start on PostgreSQL + Redis: `/health/ready` reports the database and Redis as ok, metrics need the token, security headers present | ✅ | Manual check on port 8300 |
 | CI: SQLite job, PostgreSQL + Redis job, dependency audit, web lint/typecheck/test/build, Playwright | 🟡 | Written, **not run yet** (no GitHub remote) |
 | Docker images and Compose | 🟡 | Unchanged apart from `--no-access-log`; **still never built here** |
-| Business Operations page | ⛔ | Not built: it needs a definition of the business data it should show. The navigation still marks it as not implemented |
+| Business Operations page | ✅ | Built after Phase 8 (see above) |
 
 ### Test results (2026-12-19)
 
@@ -78,7 +97,6 @@ Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ n
 - Automations don't replay runs missed during downtime, by design. There is no cron syntax: interval,
   daily or weekdays only.
 - OIDC: no front-channel or back-channel logout. Signing out of NEXUS doesn't sign you out of the provider.
-- Business Operations is still not built.
 
 ## Phase 7 — Integrations
 
@@ -424,4 +442,4 @@ Still open from Phase 1: there is no API for custom roles yet (OIDC sign-in was 
 |---|---|---|
 | 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ✅ (see above) |
 | 7 — Integrations | Connector framework, encrypted credentials, setup/permission screens, SMTP, web search, GitHub, Slack | ✅ (see above) |
-| 8 — Production | PostgreSQL/Redis verification, Playwright E2E, CI, security hardening, monitoring, Automations, semantic search, OIDC | ✅ (see above; Business Operations, pgvector and OAuth connectors remain) |
+| 8 — Production | PostgreSQL/Redis verification, Playwright E2E, CI, security hardening, monitoring, Automations, semantic search, OIDC | ✅ (see above; pgvector and OAuth connectors remain) |
