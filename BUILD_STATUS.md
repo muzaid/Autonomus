@@ -1,6 +1,6 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · All phases built, plus the Business Operations hub. Not run here: Docker images, live third-party services (see each phase)_
+_Last updated: 2026-12-19 · All phases built, plus the Business Operations hub. CI is green on GitHub, including the Docker images. Never run: live third-party services (see each phase)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
 
@@ -41,7 +41,7 @@ the dev database.
 | 12 | Voice input and spoken output | 🟡 | Spoken output and interruption verified in a browser. **Microphone input still needs a manual check** |
 | 13 | Configure integrations | ✅ | Browser pane with local stand-ins; no real third-party account used |
 | 14 | Enroll and monitor a local node | ✅ | Real device agent, browser pane |
-| 15 | Run the platform through Docker | 🟡 | **Docker isn't installed here.** The same setup without containers (PostgreSQL 18, Redis 8, production mode, separate worker) passed the Playwright suite |
+| 15 | Run the platform through Docker | ✅ | CI builds the images and starts the Compose stack in production mode, then checks readiness, the web proxy, the bootstrap guard, the separate worker, metrics and non-root containers. Not run on this Windows machine (no Docker) |
 
 ## Phase 8 — Production readiness
 
@@ -61,8 +61,8 @@ the dev database.
 | **OIDC single sign-on** (Authorization Code + PKCE, server-side ID token checks, subject linking, domain allowlist, optional auto-create) | 🟡 | 14 tests against a simulated provider with real RSA keys, including tampered state, nonce, audience, expiry, key, `HS256`, and a reused code. **Never run against a real identity provider** |
 | **Playwright end-to-end** (Chromium): first-run setup → goal → plan review → approval → exactly one email → verified → audit log → sign-out | ✅ | 4 tests, passing on SQLite with the embedded worker and on PostgreSQL + Redis with a separate worker. The model and mail server are test doubles |
 | Production-mode start on PostgreSQL + Redis: `/health/ready` reports the database and Redis as ok, metrics need the token, security headers present | ✅ | Manual check on port 8300 |
-| CI: SQLite job, PostgreSQL + Redis job, dependency audit, web lint/typecheck/test/build, Playwright | 🟡 | Written, **not run yet** (no GitHub remote) |
-| Docker images and Compose | 🟡 | Unchanged apart from `--no-access-log`; **still never built here** |
+| CI: SQLite job, PostgreSQL + Redis job, dependency audit, web lint/typecheck/test/build, Playwright, Docker build + Compose smoke test | ✅ | Green on GitHub (`muzaid/Autonomus`). The first run found that the type check needed generated route types (fixed) |
+| Docker images and Compose | ✅ | Built and smoke-tested by CI on every push (`.github/scripts/compose-smoke.sh`). The web image now also copies `public/` |
 | Business Operations page | ✅ | Built after Phase 8 (see above) |
 
 ### Test results (2026-12-19)
@@ -432,7 +432,7 @@ was a local SMTP sink. All three were throwaway scripts outside the repository, 
 | RBAC (owner, operator, member; 27 permissions incl. 4 tool permissions + kill switch), tenant isolation | ✅ | |
 | Health checks (database, Redis, LLM) | ✅ | |
 | Web: login/bootstrap, app layout, Overview, Activity Logs, Settings | ✅ | |
-| Dockerfiles + Compose (postgres, redis, api, worker, web), CI workflow | 🟡 | Written but **not run**: Docker isn't installed on this machine. CI not yet run on GitHub |
+| Dockerfiles + Compose (postgres, redis, api, worker, web), CI workflow | ✅ | Built and smoke-tested in CI since the Business Operations update (see the Phase 8 table) |
 
 Still open from Phase 1: there is no API for custom roles yet (OIDC sign-in was added in Phase 8).
 

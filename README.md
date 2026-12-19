@@ -439,9 +439,9 @@ The API container runs `alembic upgrade head` on start. A separate `worker` serv
 automations and embeddings. Web: http://localhost:3000, API: http://localhost:8000.
 Ports are bound to 127.0.0.1 only.
 
-> The Compose file and Dockerfiles have **not been run** on the build machine (no Docker there). The same
-> setup without containers was verified: PostgreSQL 18, Redis 8, the API in production mode and
-> `python -m nexus.worker` as a separate process, with the browser end-to-end tests passing against it.
+CI builds these images and starts this stack in production mode on every push, then smoke-tests it
+(`.github/scripts/compose-smoke.sh`): readiness with the database and Redis, the web app and its API proxy,
+the bootstrap token guard, the worker container processing a goal, metrics, and non-root containers.
 
 ## Tests
 
@@ -480,7 +480,7 @@ cd apps/web; npx playwright install chromium; $env:E2E_PYTHON="..\api\.venv\Scri
 
 Add `E2E_DATABASE_URL` (a PostgreSQL server), `E2E_REDIS_URL` and `E2E_SEPARATE_WORKER=1` to run the same
 tests against the production setup. CI (`.github/workflows/ci.yml`) runs all of this: SQLite, PostgreSQL +
-Redis, dependency audits, web checks and Playwright.
+Redis, dependency audits, web checks, Playwright, and a Docker build with a Compose smoke test.
 
 ## Security model (implemented so far)
 
