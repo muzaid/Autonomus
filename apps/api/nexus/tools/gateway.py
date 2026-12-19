@@ -82,6 +82,16 @@ def _run(db: Session, ex: ToolExecution, task: Task, owner_id) -> ToolOutcome:
         return ToolOutcome("result", str(ex.id), {"tool": ex.tool_name, "result": prior.result, "deduplicated": True})
     if spec.node_capability:
         return _dispatch_to_node(db, ex, task)
+    if spec.integration:
+        from nexus.core.secretbox import SecretsUnavailable
+        from nexus.integrations import service as integrations
+
+        try:
+            ctx.integration = integrations.resolve(db, task.workspace_id, spec.integration)
+        except SecretsUnavailable as exc:
+            ex.status, ex.error, ex.finished_at = "failed", str(exc), utcnow()
+            integrations.mark_failed(db, task.workspace_id, spec.integration, str(exc))
+            return ToolOutcome("error", str(ex.id), {"tool": ex.tool_name, "error": ex.error})
     ex.status = "running"
     if spec.risk_tier in ("T2", "T3"):
         # Persist "running" before an external side effect: if the process dies mid-call, the call is
@@ -104,6 +114,10 @@ def _run(db: Session, ex: ToolExecution, task: Task, owner_id) -> ToolOutcome:
     except ToolError as exc:
         ex.status, ex.error = "failed", str(exc)
         outcome = ToolOutcome("error", str(ex.id), {"tool": ex.tool_name, "error": ex.error})
+        if spec.integration and type(exc).__name__ == "IntegrationAuthFailed":
+            from nexus.integrations import service as integrations
+
+            integrations.mark_failed(db, task.workspace_id, spec.integration, str(exc))
     except Exception as exc:
         log.exception("tool_crashed", extra={"tool": ex.tool_name})
         ex.status, ex.error = "failed", f"Tool failed: {type(exc).__name__}"
@@ -217,6 +231,9 @@ def resume(db: Session, task: Task, execution_id: str) -> ToolOutcome:
         ap.status = "expired"
         ex.status, ex.error, ex.finished_at = "denied", "Approval expired", utcnow()
         return ToolOutcome("expired", str(ex.id), {"tool": ex.tool_name})
+    if ap.status == "invalidated":
+        ex.status, ex.error, ex.finished_at = "denied", f"Approval invalidated: {ap.decision_note or 'the action changed'}", utcnow()
+        return ToolOutcome("denied", str(ex.id), {"tool": ex.tool_name, "reasons": [ex.error]})
     if ap.status != "approved":
         return ToolOutcome("error", str(ex.id), {"error": f"Approval is {ap.status}"})
     current = payload_hash(binding_payload(ex, workspace_id=task.workspace_id, policy_version=ap.policy_version))

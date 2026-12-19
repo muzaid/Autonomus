@@ -1,6 +1,7 @@
-"""send_email (T2): sends a plain-text email through the configured SMTP server.
+"""send_email (T2): sends a plain-text email through the workspace's Email (SMTP) integration, or the
+server's NEXUS_SMTP_* settings when the workspace hasn't set one up.
 
-Never simulated: when SMTP is not configured the tool reports that and nothing is sent.
+Never simulated: when email isn't set up the policy engine denies the call and nothing is sent.
 The Message-ID is derived from the idempotency key so retries can be de-duplicated downstream.
 """
 
@@ -11,7 +12,8 @@ from email.message import EmailMessage
 
 from pydantic import BaseModel, EmailStr, Field
 
-from nexus.core.config import get_settings
+from nexus.integrations import email_smtp
+from nexus.integrations.base import IntegrationAuthFailed
 from nexus.tools.base import ToolContext, ToolNotConfigured
 
 
@@ -26,31 +28,26 @@ class SendEmailOutput(BaseModel):
     accepted: list[str]
 
 
-def configured() -> bool:
-    s = get_settings()
-    return bool(s.smtp_host and s.smtp_from)
-
-
-def smtp_client(host: str, port: int, timeout: float) -> smtplib.SMTP:
-    """Indirection point so tests can substitute a recording SMTP server."""
-    return smtplib.SMTP(host, port, timeout=timeout)
-
-
 def handle(ctx: ToolContext, args: SendEmailInput) -> SendEmailOutput:
-    s = get_settings()
-    if not configured():
-        raise ToolNotConfigured("Email is not configured (set NEXUS_SMTP_HOST and NEXUS_SMTP_FROM). Nothing was sent.")
+    if ctx.integration is None:
+        raise ToolNotConfigured("Email is not set up (Integrations → Email, or NEXUS_SMTP_*). Nothing was sent.")
+    cfg = email_smtp.SMTPConfig.model_validate(ctx.integration.config)
     msg = EmailMessage()
-    msg["From"] = s.smtp_from
+    msg["From"] = cfg.from_address
     msg["To"] = ", ".join(args.to)
     msg["Subject"] = args.subject
-    domain = s.smtp_from.split("@")[-1]
+    domain = cfg.from_address.split("@")[-1]
     msg["Message-ID"] = f"<{ctx.idempotency_key[:48]}@{domain}>"
     msg.set_content(args.body)
-    with smtp_client(s.smtp_host, s.smtp_port, 20.0) as smtp:
-        if s.smtp_starttls:
-            smtp.starttls()
-        if s.smtp_username:
-            smtp.login(s.smtp_username, s.smtp_password or "")
+    try:
+        smtp = email_smtp.open_session(ctx.integration.config, ctx.integration.secrets)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise IntegrationAuthFailed("The mail server rejected the saved user name or password. Nothing was sent.") from exc
+    try:
         refused = smtp.send_message(msg) or {}
+    finally:
+        try:
+            smtp.quit()
+        except (smtplib.SMTPException, OSError):  # already handed over; a failed QUIT changes nothing
+            smtp.close()
     return SendEmailOutput(message_id=msg["Message-ID"], accepted=[a for a in args.to if a not in refused])

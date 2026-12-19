@@ -1,8 +1,79 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · Phase 6 (Hybrid local nodes) complete; code sandbox not run against real Docker (see below)_
+_Last updated: 2026-12-19 · Phase 7 (Integrations) complete; no connector has been run against its real service yet (see below)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Phase 7 — Integrations
+
+| Area | Status | Notes |
+|---|---|---|
+| Connector framework (`nexus/integrations`): settings schema, credential fields, scopes → tools, connection test, argument checks, environment fallback | ✅ | Connectors are defined in code. An unavailable connector is shown with its reason and refuses setup |
+| Encrypted credentials (`integration_secrets`, Fernet via `NEXUS_SECRETS_KEY`, several keys for rotation) | ✅ | Write-only through the API. Tested: the ciphertext, settings, API responses, audit entries and the tool list never contain the secret. Required in production |
+| Lifecycle: configured → connected (passing test) / error; turn off, turn on (password), disconnect (deletes credentials) | ✅ | Saving needs the owner's password. Any change to settings or credentials requires a new test |
+| Policy rule 7: set up, on, tested, scope granted, arguments within settings (GitHub repository allowlist) | ✅ | Tested for each reason. Agents' tool lists say when a tool is unavailable and why |
+| Voiding pending approvals when an integration is turned off, disconnected, changed or loses a scope | ✅ | The waiting agent is told "Approval invalidated: …". Verified in the browser |
+| Credentials rejected mid-call → integration marked *error*, further calls denied | ✅ | |
+| Email (SMTP) set up in the app, overriding `NEXUS_SMTP_*` | ✅ | The connection test signs in and sends nothing. Verified end to end against a local SMTP sink. **Never sent through a real mail provider** |
+| Web search: `web_search` (T0) via Brave Search, Tavily or SearXNG | 🟡 | Request and response handling tested with simulated HTTP. SearXNG verified end to end against a local stand-in server. **Brave and Tavily never called for real** (no keys here). Tavily's API is assumed to accept `Authorization: Bearer` |
+| GitHub: `github_list_issues` (T0), `github_create_issue` (T2), fine-grained token, repository allowlist | 🟡 | Tested with simulated HTTP shaped like the GitHub REST API. **Never run against github.com** |
+| Slack: `slack_post_message` (T2) through an incoming webhook | 🟡 | Tested with simulated HTTP. **Never posted to real Slack**. The test posts a message, and the UI says so first |
+| Google Calendar, Google Drive, Microsoft 365 | ⛔ | Listed as unavailable: they need an OAuth app registration and an OAuth flow, neither of which is built |
+| Integrations page: categories, setup form generated from each connector's schema, permissions with risk tiers, password, test, turn off/on, disconnect, which agents use each tool | ✅ | Verified in the browser pane |
+| New permission `tools:connected_read` (members and up) for read-only connector tools | ✅ | |
+| Bug fix (since Phase 2): the chat socket could swallow a message sent right after a reply finished, so that turn never got an answer | ✅ | Found as a test hanging about 1 run in 12 (also on the Phase 6 commit). One reader now owns the socket and queues incoming messages; Stop still works. 40 repeated runs clean, and new tests cover Stop and disconnecting mid-reply |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **229 passed**, 0 failed (two consecutive full runs)
+  - unit: 78, including 11 new connector tests (encryption and key rotation, URL rules, Brave, Tavily and
+    SearXNG parsing, unsafe links dropped, 401/429/redirect handling, GitHub allowlist and PR filtering,
+    Slack webhook checks, SMTP test that never sends)
+  - integration: 78 (2 new chat-socket tests: Stop keeps the partial reply, then the next turn works;
+    disconnecting mid-reply saves the partial reply)
+  - security: 59, including 17 new integration tests (who may change integrations, password step-up,
+    credentials never returned, re-save keeps credentials, every policy denial reason, untrusted search
+    results, GitHub approval and allowlist, voided approvals on turn-off, narrowing and disconnect,
+    rejected credentials mid-call, app email overriding the environment, a changed secrets key, workspace
+    isolation)
+  - device agent: 14
+- Frontend: `vitest` **20 passed** (3 new form-helper tests), `eslint` and `tsc` clean, `next build`
+  succeeded (`/app/integrations` is static)
+- Migration 0005 tested upgrade → downgrade → upgrade on SQLite, and applied to the dev database
+
+### End-to-end check in the browser pane (stub model, local stand-in services)
+
+The model was a local stub script, the search service was a SearXNG-shaped local server and the mail server
+was a local SMTP sink. All three were throwaway scripts outside the repository, removed afterwards.
+
+1. Set up Web search (SearXNG at `http://localhost:8888`) with the password: *configured*. Test connection
+   → *connected* ("searxng answered a test search").
+2. Set up Email (SMTP) at `localhost:2525` and granted "Send email". The test connected and the sink
+   received nothing.
+3. Created a goal. Research ran `web_search` automatically; the stored result had the `javascript:` link
+   removed. Communications asked to send email, and the Approval Center showed it. After approval the sink
+   received exactly one message from the configured From address. The goal ended **verified**.
+4. Created a second goal and turned Email off while its approval was pending. The tab's "(1)" badge cleared,
+   the approval became *invalidated* ("The integration was turned off"), the agent was told, and no email
+   was sent.
+5. Disconnected both integrations in the UI. The dev database holds no saved credentials.
+6. After the chat-socket fix, sent four chat turns in a row, each right after the previous reply. Every turn
+   was answered.
+
+### Known limitations (Phase 7)
+
+- No connector has run against its real service (no accounts or keys on this machine). Set one up and run
+  its connection test to confirm.
+- There are no OAuth connectors yet (Google, Microsoft). Business Operations and Automations are still
+  unbuilt and now marked for Phase 8.
+- Health is checked when someone runs the test and whenever a call fails with rejected credentials. There
+  is no scheduled health check.
+- The connection test runs inside the request, so a slow service can make it take up to the 15-second
+  HTTP timeout (20 seconds for SMTP). On this Windows machine, `localhost` adds about 2 seconds because
+  IPv6 is tried first.
+- A wrong password on a step-up prompt is recorded twice in the audit log, because the web client retries
+  once after refreshing its session (this also affects local nodes and T3 approvals).
+- If the secrets key is lost, saved credentials can't be recovered and must be entered again.
 
 ## Phase 6 — Hybrid local nodes
 
@@ -277,5 +348,5 @@ custom roles yet.
 | Phase | Scope | Status |
 |---|---|---|
 | 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ✅ (see above) |
-| 7 — Integrations | Connector framework, setup/permission screens (SMTP setup in the UI), web search, first connectors | ⛔ |
-| 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring | ⛔ |
+| 7 — Integrations | Connector framework, encrypted credentials, setup/permission screens, SMTP, web search, GitHub, Slack | ✅ (see above) |
+| 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring; Business Operations and Automations pages; OAuth connectors | ⛔ |

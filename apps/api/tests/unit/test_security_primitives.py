@@ -74,8 +74,13 @@ def test_production_config_refuses_unsafe_defaults(monkeypatch):
             environment="production", jwt_secret="s" * 40, bootstrap_token="b", cookie_secure=True,
             database_url="sqlite:///x.db",
         )
+    with pytest.raises(ValueError, match="NEXUS_SECRETS_KEY"):
+        Settings(
+            environment="production", jwt_secret="s" * 40, bootstrap_token="b", cookie_secure=True,
+            database_url="postgresql+psycopg://u:p@h/db", secrets_key=None,
+        )
     ok = Settings(
         environment="production", jwt_secret="s" * 40, bootstrap_token="b", cookie_secure=True,
-        database_url="postgresql+psycopg://u:p@h/db",
+        database_url="postgresql+psycopg://u:p@h/db", secrets_key="k" * 44,
     )
     assert ok.environment == "production"

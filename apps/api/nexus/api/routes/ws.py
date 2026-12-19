@@ -173,10 +173,31 @@ async def chat_socket(ws: WebSocket) -> None:
     if p is None:
         return
     loop = asyncio.get_running_loop()
+    # One reader owns the socket's receive side for the whole connection. Receives are never
+    # cancelled (a cancelled receive can lose a message), "cancel" stops the reply in progress, and
+    # every other message waits in `inbox` for its turn, so a follow-up sent the moment a reply
+    # finishes is never dropped. `None` in the inbox means the client disconnected.
+    inbox: asyncio.Queue = asyncio.Queue()
+    current_stop: list[threading.Event] = []
+
+    async def reader() -> None:
+        try:
+            while True:
+                msg = await ws.receive_json()
+                if isinstance(msg, dict) and msg.get("type") == "cancel":
+                    if current_stop:
+                        current_stop[0].set()
+                    continue
+                await inbox.put(msg)
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            if current_stop:
+                current_stop[0].set()  # the client left mid-reply: stop generating
+            await inbox.put(None)
+
+    reader_task = asyncio.create_task(reader())
     try:
-        while True:
-            data = await ws.receive_json()
-            if data.get("type") != "message":
+        while (data := await inbox.get()) is not None:
+            if not isinstance(data, dict) or data.get("type") != "message":
                 continue
             try:
                 cid = uuid.UUID(str(data.get("conversation_id")))
@@ -194,38 +215,22 @@ async def chat_socket(ws: WebSocket) -> None:
                 continue
             q: asyncio.Queue = asyncio.Queue()
             stop = threading.Event()
-            thread = threading.Thread(target=_stream_worker, args=(p, cid, loop, q, stop), daemon=True)
-            thread.start()
-
-            client_gone = asyncio.Event()
-
-            async def watch_cancel() -> None:
-                try:
-                    while True:
-                        msg = await ws.receive_json()
-                        if msg.get("type") == "cancel":
-                            stop.set()
-                            return
-                except WebSocketDisconnect:
-                    # The client left mid-reply: stop generating and remember, because this task has
-                    # consumed the disconnect message the main loop would otherwise receive.
-                    stop.set()
-                    client_gone.set()
-
-            watcher = asyncio.create_task(watch_cancel())
+            current_stop[:] = [stop]
+            threading.Thread(target=_stream_worker, args=(p, cid, loop, q, stop), daemon=True).start()
             try:
                 while (item := await q.get()) is not None:
-                    if not client_gone.is_set():
-                        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
-                            await ws.send_json(item)
+                    if reader_task.done():
+                        continue  # client gone: drain so the worker can save the partial reply
+                    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                        await ws.send_json(item)
             finally:
-                watcher.cancel()
-                with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect):
-                    await watcher
-            if client_gone.is_set():
-                return
+                current_stop.clear()
     except WebSocketDisconnect:
-        return
+        pass
+    finally:
+        reader_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reader_task
 
 
 # ------------------------------------------------------------------ events

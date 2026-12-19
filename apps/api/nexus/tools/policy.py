@@ -7,7 +7,8 @@ Decision order (first match wins):
   4. agent disabled                             -> deny
   5. arguments fail the tool's input schema     -> deny
   6. goal owner inactive or lacks permissions   -> deny
-  7. tool's integration not configured          -> deny (never ask a human to approve something that cannot run)
+  7. tool's integration not set up, off, untested/failing, scope not granted, or arguments outside
+     its settings (e.g. repository allowlist)   -> deny (never ask a human to approve something that cannot run)
   8. local-node tool with no active node granted that capability / folder -> deny
   9. per-task tool budget exhausted             -> deny
  10. tier T0/T1 -> allow; T2 -> approval; T3 -> approval + step-up re-authentication
@@ -85,7 +86,13 @@ def evaluate(
     missing = [p for p in spec.required_permissions if p not in role_permission_codes(owner.role)]
     if missing:
         return _deny(f"The goal owner lacks permission: {', '.join(missing)}", spec.risk_tier)
-    if not spec.configured():
+    if spec.integration:
+        from nexus.integrations.service import tool_problem
+
+        problem = tool_problem(db, workspace_id, spec, normalized)
+        if problem:
+            return _deny(problem, spec.risk_tier)
+    elif not spec.configured():
         return _deny(f"{tool_name} is not configured on this server", spec.risk_tier)
     if spec.node_capability:
         from nexus.nodes.service import eligibility_problem

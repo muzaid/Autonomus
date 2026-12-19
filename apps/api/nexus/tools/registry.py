@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus.models import Tool
+from nexus.integrations import github, slack, web_search
 from nexus.tools import email_tool, local_tools, web, workspace_tools
 from nexus.tools.base import ToolSpec
 
@@ -39,7 +40,41 @@ TOOLS: dict[str, ToolSpec] = {
             input_model=email_tool.SendEmailInput, output_model=email_tool.SendEmailOutput, risk_tier="T2",
             required_permissions=("tools:send_external",), handler=email_tool.handle, timeout_seconds=30,
             consequence="Send an email with subject '{subject}' to {to}. This cannot be unsent.",
-            configured=email_tool.configured,
+            integration="email_smtp", integration_scope="email.send",
+        ),
+        # ---- integration tools (need a connected integration with the scope granted, see nexus.integrations) ----
+        ToolSpec(
+            name="web_search",
+            description="Search the web and return result titles, links and snippets. Read-only; follow up with "
+                        "web_fetch to read a page.",
+            input_model=web_search.WebSearchInput, output_model=web_search.WebSearchOutput, risk_tier="T0",
+            required_permissions=("tools:web",), handler=web_search.handle, timeout_seconds=20,
+            consequence="Search the web for '{query}'", integration="web_search", integration_scope="web.search",
+        ),
+        ToolSpec(
+            name="github_list_issues",
+            description="List issues in an allowed GitHub repository (owner/name). Read-only.",
+            input_model=github.ListIssuesInput, output_model=github.ListIssuesOutput, risk_tier="T0",
+            required_permissions=("tools:connected_read",), handler=github.list_issues, timeout_seconds=20,
+            consequence="List {state} issues in {repository}", integration="github", integration_scope="issues.read",
+        ),
+        ToolSpec(
+            name="github_create_issue",
+            description="Open a new issue in an allowed GitHub repository. Always requires explicit human approval.",
+            input_model=github.CreateIssueInput, output_model=github.CreateIssueOutput, risk_tier="T2",
+            required_permissions=("tools:send_external",), handler=github.create_issue, timeout_seconds=20,
+            consequence="Open a public issue '{title}' in {repository}. Others will be notified; it can be closed "
+                        "but not unsent.",
+            integration="github", integration_scope="issues.write",
+        ),
+        ToolSpec(
+            name="slack_post_message",
+            description="Post a message to the workspace's connected Slack channel. Always requires explicit human "
+                        "approval.",
+            input_model=slack.SlackPostInput, output_model=slack.SlackPostOutput, risk_tier="T2",
+            required_permissions=("tools:send_external",), handler=slack.handle, timeout_seconds=20,
+            consequence="Post this message to the connected Slack channel: '{text}'. Channel members are notified.",
+            integration="slack", integration_scope="messages.post",
         ),
         ToolSpec(
             name="delete_document",

@@ -49,6 +49,17 @@ def expire_stale(db: Session, workspace_id=None) -> int:
     return n
 
 
+def invalidate(db: Session, ap: Approval, why: str) -> None:
+    """Void a pending approval whose action can no longer run as described (e.g. its integration
+    was turned off). The waiting task is woken so its agent is told."""
+    ap.status = "invalidated"
+    ap.decided_at = utcnow()
+    ap.decision_note = why[:1000]
+    _requeue(db, ap, "system", "invalidated")
+    audit.record(db, action="approval.invalidated", outcome="success", actor_type="system",
+                 workspace_id=ap.workspace_id, resource_type="approval", resource_id=ap.id, details={"reason": why})
+
+
 def _check_pending(db: Session, ap: Approval) -> None:
     if ap.status == "pending" and engine.aware(ap.expires_at) <= utcnow():
         expire_stale(db, ap.workspace_id)

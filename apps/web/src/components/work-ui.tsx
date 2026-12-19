@@ -36,6 +36,11 @@ const TASK_STYLES: Record<string, string> = {
   denied: "bg-danger/15 text-danger",
   invalidated: "bg-danger/15 text-danger",
   expired: "bg-slate-500/20 text-muted",
+  connected: "bg-success/15 text-success",
+  configured: "bg-warning/15 text-warning",
+  not_configured: "bg-slate-500/20 text-muted",
+  turned_off: "bg-slate-500/20 text-muted",
+  not_available: "bg-slate-500/20 text-muted",
 };
 
 /** Status pill with text label (never colour alone). Animated dot only for live states. */

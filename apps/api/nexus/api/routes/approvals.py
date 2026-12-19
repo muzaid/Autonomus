@@ -102,13 +102,17 @@ def reject(approval_id: uuid.UUID, body: RejectBody, request: Request, db: DB, p
 
 
 @router.get("/tools", tags=["tools"], summary="The tool registry: every tool agents can request")
-def list_tools(_: Annotated[Principal, Depends(require("agents:read"))]) -> list[dict[str, Any]]:
+def list_tools(db: DB, p: Annotated[Principal, Depends(require("agents:read"))]) -> list[dict[str, Any]]:
     from nexus.agents.registry import AGENTS
+    from nexus.integrations.service import tool_problem
 
     out = []
     for spec in TOOLS.values():
         d = spec.describe()
         d["agents"] = [a.name for a in AGENTS.values() if spec.name in a.allowed_tools]
+        if spec.integration:
+            problem = tool_problem(db, p.workspace_id, spec, None)
+            d["configured"], d["unavailable_reason"] = problem is None, problem
         out.append(d)
     return out
 

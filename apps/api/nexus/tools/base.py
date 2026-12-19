@@ -43,6 +43,8 @@ class ToolContext:
     agent_name: str
     owner_user_id: uuid.UUID
     idempotency_key: str
+    # Integration tools: decrypted settings + credentials for this one call (nexus.integrations.base.Resolved).
+    integration: Any = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,9 @@ class ToolSpec:
     # Local-node tools: the capability a node must be granted, and the folder access the call needs.
     node_capability: str | None = None
     node_root_access: Literal["read", "write"] | None = None
+    # Integration tools: the connector that must be set up, and the scope it must have granted.
+    integration: str | None = None
+    integration_scope: str | None = None
 
     @property
     def requires_approval(self) -> bool:
@@ -97,4 +102,6 @@ class ToolSpec:
             "configured": self.configured(),
             "runs_on": "local_node" if self.node_capability else "server",
             "node_capability": self.node_capability,
+            "integration": self.integration,
+            "integration_scope": self.integration_scope,
         }

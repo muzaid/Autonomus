@@ -8,6 +8,7 @@ from nexus.models.identity import AuthSession, Permission, Role, User, Workspace
 from nexus.models.platform import (
     AuditLog,
     Integration,
+    IntegrationSecret,
     JobLease,
     KnowledgeDocument,
     LocalNode,
@@ -41,6 +42,7 @@ __all__ = [
     "Goal",
     "ImmutableRecordError",
     "Integration",
+    "IntegrationSecret",
     "JobLease",
     "KnowledgeDocument",
     "LocalNode",

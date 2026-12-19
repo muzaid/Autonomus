@@ -105,3 +105,43 @@ class FakeProvider:
         for word in res.text.split(" "):
             yield StreamChunk(text=word + " ")
         yield StreamChunk(done=True, result=res)
+
+
+class RecordingSMTP:
+    """Stands in for smtplib.SMTP: records messages instead of sending them."""
+
+    sent: list = []
+    logins: list = []
+    fail_login = False
+
+    def __init__(self, host=None, port=None, timeout=None, **_):
+        self.host, self.port = host, port
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self, **_):
+        pass
+
+    def login(self, user, password):
+        import smtplib
+
+        if RecordingSMTP.fail_login:
+            raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+        RecordingSMTP.logins.append((user, password))
+
+    def noop(self):
+        return 250, b"OK"
+
+    def send_message(self, msg):
+        RecordingSMTP.sent.append(msg)
+        return {}
+
+    def quit(self):
+        pass
+
+    def close(self):
+        pass

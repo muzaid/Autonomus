@@ -35,7 +35,8 @@ PERMISSIONS: dict[str, str] = {
     "nodes:read": "View local nodes",
     "nodes:manage": "Enroll, revoke and scope local nodes",
     # Tool permissions: an agent may use a tool only if the human who owns the goal holds these.
-    "tools:web": "Let agents read public web pages for your goals",
+    "tools:web": "Let agents read public web pages and run web searches for your goals",
+    "tools:connected_read": "Let agents read data from connected services (e.g. GitHub issues)",
     "tools:drafts": "Let agents save drafts to the workspace",
     "tools:send_external": "Let agents send external messages (always needs approval)",
     "tools:destructive": "Let agents delete records (needs approval and re-authentication)",
@@ -61,6 +62,7 @@ _MEMBER = {
     "nodes:read",
     "tools:web",
     "tools:drafts",
+    "tools:connected_read",
 }
 _OPERATOR = _MEMBER | {"tasks:write", "approvals:decide", "users:read", "audit:read", "tools:send_external",
                        "system:kill_switch", "tools:local_read", "tools:local_write"}

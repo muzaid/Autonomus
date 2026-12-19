@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     node_lease_grace_seconds: int = 30  # added to the tool timeout to form the execution lease
     node_offline_after_seconds: int = 90
 
+    # Integrations
+    # Fernet keys (urlsafe base64, 32 bytes) that encrypt saved integration credentials, comma-separated:
+    # the first encrypts, every key decrypts (for rotation). Unset outside production: derived from
+    # NEXUS_JWT_SECRET. Required in production.
+    secrets_key: str | None = None
+    integration_http_timeout_seconds: float = 15.0
+
     @model_validator(mode="after")
     def _validate(self) -> "Settings":
         if self.environment == "production":
@@ -97,6 +104,8 @@ class Settings(BaseSettings):
                 raise ValueError("NEXUS_COOKIE_SECURE must be true in production")
             if self.database_url.startswith("sqlite"):
                 raise ValueError("SQLite is not supported in production; use PostgreSQL")
+            if not self.secrets_key:
+                raise ValueError("NEXUS_SECRETS_KEY must be set in production (encrypts integration credentials)")
         elif not self.jwt_secret:
             # Ephemeral dev secret: sessions are invalidated on restart. Set NEXUS_JWT_SECRET to persist.
             self.jwt_secret = secrets.token_urlsafe(48)

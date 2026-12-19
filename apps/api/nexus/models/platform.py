@@ -5,7 +5,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from nexus.db.base import Base, JSONType, Timestamps, UTCDateTime, UUIDPk, utcnow
@@ -58,17 +59,38 @@ class KnowledgeDocument(UUIDPk, Timestamps, Base):
 
 
 class Integration(UUIDPk, Timestamps, Base):
+    """A connector set up in one workspace. Lifecycle: configured (saved, untested) -> connected
+    (connection test passed) | error (test or a call failed). Agents can use it only when it is
+    enabled, connected and the tool's scope is granted."""
+
     __tablename__ = "integrations"
+    __table_args__ = (UniqueConstraint("workspace_id", "provider", name="uq_integrations_workspace_provider"),)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
-    provider: Mapped[str] = mapped_column(String(60))
+    provider: Mapped[str] = mapped_column(String(60))  # connector key, e.g. "github"
     display_name: Mapped[str] = mapped_column(String(100))
-    # Reference into the secret store; raw tokens are never stored in this table.
+    # Reference into `integration_secrets`; raw credentials are never stored in this table.
     encrypted_token_ref: Mapped[str | None] = mapped_column(String(300))
-    scopes: Mapped[list] = mapped_column(JSONType, default=list)
-    config: Mapped[dict] = mapped_column(JSONType, default=dict)
+    scopes: Mapped[list] = mapped_column(JSONType, default=list)  # granted scope keys
+    config: Mapped[dict] = mapped_column(JSONType, default=dict)  # non-secret settings only
     status: Mapped[str] = mapped_column(String(20), default="not_configured")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    health_detail: Mapped[str | None] = mapped_column(String(500))
     last_health_check: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class IntegrationSecret(Base):
+    """Encrypted credentials for one integration (Fernet ciphertext; see nexus.core.secretbox)."""
+
+    __tablename__ = "integration_secrets"
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"),
+                                                      primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text)
+    key_id: Mapped[str] = mapped_column(String(20))
+    fields: Mapped[list] = mapped_column(JSONType, default=list)  # names of the stored fields (not values)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class LocalNode(UUIDPk, Timestamps, Base):

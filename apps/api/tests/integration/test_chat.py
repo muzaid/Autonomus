@@ -115,3 +115,88 @@ def test_event_feed_streams_task_updates(client, owner, fake_llm, worker):
             if m["type"] == "task_event":
                 seen.append(m)
         assert seen[0]["event_type"] == "created" and seen[0]["agent"] == "orchestrator"
+
+
+class _GatedStream:
+    """A model that streams one word, then waits until the test releases the rest."""
+
+    name, default_model = "fake", "fake-1"
+
+    def __init__(self):
+        import threading
+
+        self.release = threading.Event()
+
+    def generate(self, req):  # pragma: no cover - chat over the socket only streams
+        raise AssertionError("not used")
+
+    def stream(self, req):
+        from nexus.ai.providers import LLMResult, StreamChunk
+
+        yield StreamChunk(text="Hello ")
+        self.release.wait(5)
+        words = ["there ", "from ", "the ", "model"]
+        for w in words:
+            yield StreamChunk(text=w)
+        yield StreamChunk(done=True, result=LLMResult(text="Hello " + "".join(words), model="fake-1", provider="fake"))
+
+
+@pytest.fixture()
+def gated_llm():
+    from nexus.ai.providers import set_provider_factory
+
+    fake = _GatedStream()
+    set_provider_factory(lambda name=None: fake)
+    yield fake
+    fake.release.set()
+    set_provider_factory(None)
+
+
+def _ws_ticket(client, tok):
+    return client.post("/api/v1/ws/ticket", headers=bearer(tok)).json()["ticket"]
+
+
+def test_stop_keeps_the_partial_reply_and_the_next_turn_still_works(client, owner, gated_llm):
+    import time
+
+    tok = owner["access_token"]
+    cid = _conv(client, tok)
+    with client.websocket_connect(f"/api/v1/ws/chat?ticket={_ws_ticket(client, tok)}") as ws:
+        ws.send_json({"type": "message", "conversation_id": cid, "content": "talk to me"})
+        assert ws.receive_json()["type"] == "ack"
+        assert ws.receive_json() == {"type": "delta", "text": "Hello "}
+        ws.send_json({"type": "cancel"})
+        time.sleep(0.3)  # let the server see the cancel before the model continues
+        gated_llm.release.set()
+        msg = ws.receive_json()
+        while msg["type"] == "delta":  # at most the one in flight
+            msg = ws.receive_json()
+        assert msg["type"] == "done" and msg["message"]["meta"]["interrupted"] is True
+        assert msg["message"]["content"].strip() == "Hello"
+        # A follow-up sent immediately after "done" is answered (it used to be swallowed sometimes).
+        ws.send_json({"type": "message", "conversation_id": cid, "content": "again"})
+        assert ws.receive_json()["type"] == "ack"
+        msg = ws.receive_json()
+        while msg["type"] == "delta":
+            msg = ws.receive_json()
+        assert msg["type"] == "done" and "interrupted" not in msg["message"]["meta"]
+
+
+def test_disconnect_mid_reply_saves_the_partial_reply(client, owner, gated_llm):
+    import time
+
+    tok = owner["access_token"]
+    cid = _conv(client, tok)
+    with client.websocket_connect(f"/api/v1/ws/chat?ticket={_ws_ticket(client, tok)}") as ws:
+        ws.send_json({"type": "message", "conversation_id": cid, "content": "talk to me"})
+        assert ws.receive_json()["type"] == "ack"
+        assert ws.receive_json()["type"] == "delta"
+    time.sleep(0.3)
+    gated_llm.release.set()
+    for _ in range(50):
+        msgs = client.get(f"/api/v1/conversations/{cid}/messages", headers=bearer(tok)).json()
+        if len(msgs) == 2:
+            break
+        time.sleep(0.1)
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["meta"].get("interrupted") is True and msgs[1]["content"].strip() == "Hello"

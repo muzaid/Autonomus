@@ -3,12 +3,13 @@
 An autonomous AI assistant and business operating system: multi-agent orchestration, durable tasks,
 human approval for sensitive actions, memory, voice and a cloud + local hybrid runtime.
 
-> **Status:** Phases 1–6 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
+> **Status:** Phases 1–7 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
 > the orchestrator, 8 specialist agents and an auditor, the durable task engine, and streaming chat. It
 > also covers goals with a live timeline, a tool registry with a deterministic policy gate, human
 > approvals tied to the exact action, a live interactive agent map, memory and knowledge, research
 > views, a voice assistant with safety checks, and paired local nodes that run signed, leased jobs in
-> sandboxed folders. Integration setup screens are **not built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
+> sandboxed folders, and an integrations framework with setup screens for email (SMTP), web search,
+> GitHub issues and Slack. Business Operations and Automations are **not built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
 
 ## Repository layout
 
@@ -23,6 +24,7 @@ apps/
     nexus/agents/     agent registry (8 agents) and orchestrator planning/synthesis logic
     nexus/tasks/      durable task state machine (leases, retries) and the executor (agent tool loop)
     nexus/tools/      tool registry, tools, policy engine and the gateway every tool call goes through
+    nexus/integrations/ connector framework, encrypted credentials, connectors (SMTP, web search, GitHub, Slack)
     nexus/nodes/      local-node pairing, signed job leases, results, revocation and expiry
     nexus/worker.py   task worker (embedded in the API for dev, separate process in production)
     nexus/api/        FastAPI routes, WebSockets and dependencies (auth, permission checks)
@@ -127,7 +129,11 @@ Agents act only through tools defined in [nexus/tools/registry.py](apps/api/nexu
 | `web_fetch` | T0 read-only | Runs automatically. Only public http/https pages on ports 80/443, re-checked on every redirect, with size and time limits | Research |
 | `search_knowledge` | T0 read-only | Runs automatically. Searches workspace documents plus the goal owner's own memories | All specialists |
 | `save_draft` | T1 reversible | Runs automatically. Saves a draft to the knowledge base | Most specialists |
-| `send_email` | T2 external | **Needs approval.** Sends through your SMTP server, and is denied if SMTP isn't set up | Communications |
+| `web_search` | T0 read-only | Runs automatically once **Web search** is connected (Brave, Tavily or SearXNG) | Research, Business |
+| `github_list_issues` | T0 read-only | Runs automatically once **GitHub** is connected, only in its allowed repositories | Operations, Developer |
+| `send_email` | T2 external | **Needs approval.** Sends through the **Email (SMTP)** integration (or `NEXUS_SMTP_*`), and is denied if neither is set up | Communications |
+| `github_create_issue` | T2 external | **Needs approval.** Opens an issue in an allowed repository | Operations, Developer |
+| `slack_post_message` | T2 external | **Needs approval.** Posts to the channel of the connected Slack webhook | Communications |
 | `delete_document` | T3 destructive | **Needs approval plus your password.** Approvals expire after 60 minutes | Operations |
 
 Every call goes through [nexus/tools/gateway.py](apps/api/nexus/tools/gateway.py), which applies the rules
@@ -138,11 +144,14 @@ in [policy.py](apps/api/nexus/tools/policy.py). They are deterministic and evalu
 3. Each agent has an allowlist defined in code.
 4. Disabled agents are denied.
 5. Arguments must match the tool's schema.
-6. The **goal owner** must hold the tool's permission: `tools:web`, `tools:drafts`, `tools:send_external`
-   or `tools:destructive`.
-7. Integrations that aren't set up are denied, so nobody is asked to approve something that can't run.
-8. Each task has a budget of tool calls.
-9. T0/T1 calls run, T2 calls need approval, and T3 calls need approval plus re-authentication.
+6. The **goal owner** must hold the tool's permission: `tools:web`, `tools:drafts`, `tools:connected_read`,
+   `tools:send_external`, `tools:destructive` or a local-node permission.
+7. The tool's integration must be set up, turned on, have passed a connection test and have the tool's
+   permission granted. Its arguments must fit the integration's settings (for example GitHub's repository
+   list). Otherwise the call is denied, so nobody is asked to approve something that can't run.
+8. Local-node tools need an active node that grants the capability and folder.
+9. Each task has a budget of tool calls.
+10. T0/T1 calls run, T2 calls need approval, and T3 calls need approval plus re-authentication.
 
 When a call needs approval, the task moves to **awaiting approval** and saves its conversation state. The
 **Approval Center** shows the exact arguments, why the agent asked, what will happen, the risk level and
@@ -285,13 +294,55 @@ write; only owners get code.
 - **Map:** nodes appear in the agent map with their status (online, offline, paused, quarantined), grants
   and fingerprint, behind the Tool Gateway with a `leased_job` edge.
 
+## Integrations
+
+Open **Integrations** (owners only can change anything). Each connector shows what it needs, which agent
+tools each permission unlocks, and its health.
+
+| Connector | You enter | Permissions → tools | Connection test |
+|---|---|---|---|
+| Email (SMTP) | server, port, encryption, optional user name and password, From address | Send email → `send_email` (T2) | Connects, starts TLS, signs in. **Sends nothing** |
+| Web search | Brave Search or Tavily API key, or the address of your own SearXNG (JSON output on) | Search the web → `web_search` (T0) | One search for "NEXUS connection test" |
+| GitHub | fine-grained token, list of `owner/name` repositories, API address (for Enterprise Server) | Read issues → `github_list_issues` (T0); Create issues → `github_create_issue` (T2) | Signs in and checks each repository is reachable. Changes nothing |
+| Slack | incoming-webhook URL and the channel's name | Post messages → `slack_post_message` (T2) | **Posts one test message** (a webhook can't be checked any other way) |
+
+Google Calendar, Google Drive and Microsoft 365 are listed but can't be set up yet: they need an OAuth app
+registration this build doesn't include.
+
+How it works:
+
+1. Choose **Set up**, fill in the settings and credentials, tick the permissions agents may use, re-enter
+   your password and **Save**. The integration is now *configured*.
+2. Choose **Test connection**. Only a passing test makes it *connected*. Any later change to settings or
+   credentials sends it back to *configured* until it's tested again.
+3. **Turn off** stops agents using it at once (turning it back on needs your password). **Disconnect**
+   deletes the saved credentials and settings.
+4. Turning off, disconnecting, changing the settings, or removing a permission voids pending approvals for
+   the affected tools, and the waiting agent is told why.
+5. If a service rejects the credentials during a call (for example a revoked token), the integration turns
+   to *error* and agents can't use it until someone tests it again.
+
+Credentials are **write-only**: they are encrypted with `NEXUS_SECRETS_KEY` (Fernet) before they reach the
+database, are never returned by the API or written to logs and audit entries (only field names are), and
+are decrypted only for the single call that needs them. Connector HTTP never follows redirects, so a token
+can't be forwarded to another host. Search results, issues and other external content reach agents as
+untrusted data.
+
+Email can still come from `NEXUS_SMTP_*` in the server environment. The Email card then says so, and
+setting it up in the app takes over for that workspace.
+
+**Key rotation:** put the new key first in `NEXUS_SECRETS_KEY` (comma-separated, for example
+`NEW,OLD`). Everything stays readable, and credentials saved from then on use the new key. Re-save each
+integration (no need to re-enter credentials: saving re-encrypts them) before removing the old key. If the key is
+lost, the connection test reports that the saved credentials can't be decrypted; enter them again.
+
 ## Run with Docker Compose (PostgreSQL + Redis)
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Fill in `POSTGRES_PASSWORD` and `NEXUS_JWT_SECRET` in `.env`. Then:
+Fill in `POSTGRES_PASSWORD`, `NEXUS_JWT_SECRET` and `NEXUS_SECRETS_KEY` in `.env`. Then:
 
 ```powershell
 docker compose up --build
@@ -337,13 +388,16 @@ that the migrations match the models.
 - **Rate limiting:** login and bootstrap are rate-limited per IP. Limits are shared through Redis when it's
   configured, and in-process otherwise.
 - **Production guardrails:** `NEXUS_ENVIRONMENT=production` refuses to start without a strong JWT secret,
-  a bootstrap token, secure cookies and PostgreSQL.
+  a bootstrap token, secure cookies, PostgreSQL and `NEXUS_SECRETS_KEY`.
 - **Secrets:** nothing is hardcoded. Logs and validation errors never echo submitted values.
 - **Local nodes:** devices are trusted only after an admin confirms their key fingerprint and re-enters
   their password. Nodes connect outbound only. Requests and results are Ed25519-signed and replay-checked
   in both directions. Each node pins the server key, so a forged or edited job is refused on the device.
   File access is confined to granted folders after symlinks and junctions are resolved. Writes never
   overwrite. Code runs only in an offline, unprivileged container, and each run needs approval.
+- **Integrations:** only owners can set them up, and saving or re-enabling needs their password.
+  Credentials are encrypted at rest, write-only through the API and never logged. A connector is usable
+  only after a passing connection test, and only through the permissions granted to it.
 - **Agents:** agent definitions and tool allowlists live in code, and the policy engine reads the code, not
   the database. The Security & Policy agent, the Orchestrator and the Auditor can't be given plan steps.
   Prompts mark user content, other agents' output and every tool result as untrusted data that can't close

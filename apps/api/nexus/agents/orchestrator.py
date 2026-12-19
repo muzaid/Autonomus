@@ -187,6 +187,8 @@ def tools_prompt(tools: list[dict[str, Any]]) -> str:
         props = t["input_schema"].get("properties", {})
         args = ", ".join(f"{k}: {v.get('type', 'value')}" for k, v in props.items())
         approval = " Requires human approval." if t["requires_approval"] else ""
+        if t.get("unavailable_reason"):
+            approval += f" Currently unavailable ({t['unavailable_reason']}); don't call it."
         lines.append(f"- {t['name']} ({t['risk_tier']}): {t['description']} Arguments: {{{args}}}.{approval}")
     return (
         "You may use these tools, one call per response:\n" + "\n".join(lines) + "\n"

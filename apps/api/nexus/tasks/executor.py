@@ -63,6 +63,15 @@ def _roster() -> list[dict[str, str]]:
     return out
 
 
+def _describe_tool(db: Session, task: Task, name: str) -> dict[str, Any]:
+    d = TOOLS[name].describe()
+    if TOOLS[name].integration:
+        from nexus.integrations.service import tool_problem
+
+        d["unavailable_reason"] = tool_problem(db, task.workspace_id, TOOLS[name], None)
+    return d
+
+
 def _prompt(db: Session, task: Task, goal: Goal) -> tuple[str, dict[str, Any]]:
     spec = get_spec(task.agent_name or "orchestrator")
     if task.kind == "plan":
@@ -78,7 +87,7 @@ def _prompt(db: Session, task: Task, goal: Goal) -> tuple[str, dict[str, Any]]:
     deps = [db.get(Task, i) for i in dep_ids]
     prompt = orch.step_prompt(goal, task, [(d.title, d.output or {}) for d in deps if d])
     if spec.allowed_tools:
-        prompt += "\n\n" + orch.tools_prompt([TOOLS[t].describe() for t in spec.allowed_tools])
+        prompt += "\n\n" + orch.tools_prompt([_describe_tool(db, task, t) for t in spec.allowed_tools])
         return prompt, step_schema(spec.allowed_tools)
     return prompt, spec.output_schema
 

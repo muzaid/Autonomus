@@ -130,7 +130,8 @@ AGENTS: dict[str, AgentSpec] = {
                 "Cite only pages you actually fetched; mark anything else as unverified knowledge."
             ),
             capabilities=["research", "comparison", "summarisation"],
-            allowed_tools=["web_fetch", "search_knowledge", "save_draft", "local_list_files", "local_read_file"],
+            allowed_tools=["web_fetch", "web_search", "search_knowledge", "save_draft", "local_list_files",
+                           "local_read_file"],
         ),
         AgentSpec(
             name="business",
@@ -142,7 +143,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "recommendations. Label assumptions explicitly; never guarantee outcomes or invent business data."
             ),
             capabilities=["business_planning", "kpis", "recommendations"],
-            allowed_tools=["search_knowledge", "save_draft"],
+            allowed_tools=["web_search", "search_knowledge", "save_draft"],
         ),
         AgentSpec(
             name="operations",
@@ -155,7 +156,7 @@ AGENTS: dict[str, AgentSpec] = {
             ),
             capabilities=["scheduling", "project_management", "workflow_design"],
             allowed_tools=["search_knowledge", "save_draft", "delete_document", "local_list_files", "local_read_file",
-                           "local_write_file"],
+                           "local_write_file", "github_list_issues", "github_create_issue"],
         ),
         AgentSpec(
             name="developer",
@@ -169,7 +170,7 @@ AGENTS: dict[str, AgentSpec] = {
             ),
             capabilities=["coding", "code_review", "debugging", "architecture"],
             allowed_tools=["search_knowledge", "save_draft", "local_list_files", "local_read_file", "local_write_file",
-                           "local_run_code"],
+                           "local_run_code", "github_list_issues", "github_create_issue"],
             placement="sandbox",
             effort="high",
         ),
@@ -184,7 +185,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "recipient addresses; a human must approve every send. Never invent recipients, names or dates."
             ),
             capabilities=["drafting", "summarisation", "tone_adaptation"],
-            allowed_tools=["search_knowledge", "save_draft", "send_email"],
+            allowed_tools=["search_knowledge", "save_draft", "send_email", "slack_post_message"],
         ),
         AgentSpec(
             name="data_analyst",

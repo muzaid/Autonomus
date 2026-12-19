@@ -11,30 +11,7 @@ from nexus.db.base import utcnow
 from nexus.db.session import SessionLocal
 from nexus.models import Approval, AuditLog, KnowledgeDocument, ToolExecution, User
 from tests.conftest import CSRF, STRONG_PW, bearer
-from tests.fakes import FakeProvider, final, kind_of, result, specialist_output, tool_call
-
-
-class RecordingSMTP:
-    sent: list = []
-
-    def __init__(self, *a, **k):
-        pass
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def starttls(self):
-        pass
-
-    def login(self, *a):
-        pass
-
-    def send_message(self, msg):
-        RecordingSMTP.sent.append(msg)
-        return {}
+from tests.fakes import FakeProvider, RecordingSMTP, final, kind_of, result, specialist_output, tool_call
 
 
 @pytest.fixture()
@@ -43,7 +20,7 @@ def smtp(monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "smtp_host", "smtp.example.com")
     monkeypatch.setattr(s, "smtp_from", "nexus@example.com")
-    monkeypatch.setattr("nexus.tools.email_tool.smtp_client", RecordingSMTP)
+    monkeypatch.setattr("nexus.integrations.email_smtp.smtp_client", RecordingSMTP)
     return RecordingSMTP
 
 
@@ -275,7 +252,7 @@ def test_unconfigured_integration_is_denied_not_faked(client, owner, worker):
     _goal(client, owner["access_token"])
     worker.run_until_idle()
     assert _pending(client, owner["access_token"]) == []
-    assert "send_email is not configured" in [r for r in fake.requests if kind_of(r) == "execute"][-1].messages[-1].content
+    assert "Email (SMTP) is not set up in this workspace" in [r for r in fake.requests if kind_of(r) == "execute"][-1].messages[-1].content
 
 
 def test_kill_switch_stops_everything(client, owner, worker, smtp):

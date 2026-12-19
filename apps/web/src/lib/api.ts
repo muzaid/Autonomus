@@ -538,3 +538,67 @@ export const nodesApi = {
     api<LocalNode>(`/api/v1/local-nodes/${id}/${action}`, json("POST", b)),
   jobs: (nodeId?: string) => api<Page<NodeJob>>(`/api/v1/local-nodes/jobs?limit=50${nodeId ? `&node_id=${nodeId}` : ""}`),
 };
+
+// ---------------------------------------------------------------- integrations (Phase 7)
+
+export type JsonSchemaProp = {
+  type?: string;
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: string[];
+  items?: { type?: string };
+  anyOf?: { type?: string }[];
+  minimum?: number;
+  maximum?: number;
+};
+export type IntegrationScope = { key: string; label: string; risk_tier: string; description: string };
+export type Connector = {
+  key: string;
+  name: string;
+  category: string;
+  description: string;
+  available: boolean;
+  unavailable_reason: string | null;
+  config_schema: { properties: Record<string, JsonSchemaProp>; required?: string[] };
+  secret_fields: { key: string; label: string; required: boolean; help: string }[];
+  scopes: IntegrationScope[];
+  test_note: string;
+  setup_steps: string[];
+  docs_url: string | null;
+  tools: { name: string; risk_tier: string; scope: string; description: string }[];
+};
+export type IntegrationState = {
+  connector: string;
+  source: "workspace" | "environment" | null;
+  status: "not_configured" | "configured" | "connected" | "error";
+  enabled: boolean;
+  display_name: string;
+  config: Record<string, unknown>;
+  scopes: string[];
+  secrets_set: string[];
+  health_detail: string | null;
+  last_checked_at: string | null;
+  last_error: string | null;
+  updated_at: string | null;
+  tools: { name: string; risk_tier: string; scope: string; granted: boolean; agents: string[] }[];
+};
+export type IntegrationSave = {
+  config: Record<string, unknown>;
+  secrets: Record<string, string>;
+  clear_secrets?: string[];
+  scopes: string[];
+  password: string;
+};
+
+export const integrationsApi = {
+  catalog: () => api<Connector[]>("/api/v1/integrations/catalog"),
+  list: () => api<IntegrationState[]>("/api/v1/integrations"),
+  save: (key: string, b: IntegrationSave) => api<IntegrationState>(`/api/v1/integrations/${key}`, json("PUT", b)),
+  test: (key: string) =>
+    api<{ ok: boolean; detail: string; integration: IntegrationState }>(`/api/v1/integrations/${key}/test`, json("POST", {})),
+  disable: (key: string) => api<IntegrationState>(`/api/v1/integrations/${key}/disable`, json("POST", {})),
+  enable: (key: string, password: string) =>
+    api<IntegrationState>(`/api/v1/integrations/${key}/enable`, json("POST", { password })),
+  disconnect: (key: string) => api<void>(`/api/v1/integrations/${key}`, { method: "DELETE" }),
+};
