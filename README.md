@@ -3,13 +3,16 @@
 An autonomous AI assistant and business operating system: multi-agent orchestration, durable tasks,
 human approval for sensitive actions, memory, voice and a cloud + local hybrid runtime.
 
-> **Status:** Phases 1–7 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
-> the orchestrator, 8 specialist agents and an auditor, the durable task engine, and streaming chat. It
-> also covers goals with a live timeline, a tool registry with a deterministic policy gate, human
-> approvals tied to the exact action, a live interactive agent map, memory and knowledge, research
-> views, a voice assistant with safety checks, and paired local nodes that run signed, leased jobs in
-> sandboxed folders, and an integrations framework with setup screens for email (SMTP), web search,
-> GitHub issues and Slack. Business Operations and Automations are **not built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
+> **Status:** all eight build phases are done. NEXUS has auth (password and optional OIDC single sign-on),
+> RBAC, tenancy and an append-only audit trail; a provider-independent AI layer, the orchestrator, 8
+> specialist agents and an auditor, and a durable task engine; goals with live timelines and plan review;
+> a deterministic policy gate and human approvals tied to the exact action; an interactive agent map;
+> memory and knowledge with keyword and semantic search; a voice assistant with safety checks; paired
+> local nodes running signed, leased jobs; integrations (email, web search, GitHub, Slack); scheduled
+> automations; and Prometheus metrics. It has been tested on SQLite and on PostgreSQL 18 + Redis 8,
+> including browser end-to-end tests. Business Operations is **not built**. Docker images and live
+> third-party services have **not** been run on the build machine. [BUILD_STATUS.md](BUILD_STATUS.md)
+> says exactly what works and how it was tested.
 
 ## Repository layout
 
@@ -24,6 +27,7 @@ apps/
     nexus/agents/     agent registry (8 agents) and orchestrator planning/synthesis logic
     nexus/tasks/      durable task state machine (leases, retries) and the executor (agent tool loop)
     nexus/tools/      tool registry, tools, policy engine and the gateway every tool call goes through
+    nexus/automations/ scheduled goals (schedules, scheduler, ownership rules)
     nexus/integrations/ connector framework, encrypted credentials, connectors (SMTP, web search, GitHub, Slack)
     nexus/nodes/      local-node pairing, signed job leases, results, revocation and expiry
     nexus/worker.py   task worker (embedded in the API for dev, separate process in production)
@@ -31,6 +35,7 @@ apps/
     migrations/       Alembic migrations (the only way the schema is created)
     tests/            unit / integration / security tests
   web/            Next.js 16 (App Router) + TypeScript + Tailwind v4 frontend
+    e2e/              Playwright end-to-end tests, with a stub model and SMTP sink as test doubles
   local-node/     device agent (Python package `nexus_node`): outbound-only, verifies signed jobs,
                   path sandbox, optional Docker code sandbox. See apps/local-node/README.md
 docker-compose.yml  postgres + redis + api + web
@@ -66,7 +71,7 @@ Set `NEXUS_JWT_SECRET` in `apps/api/.env` so sessions survive restarts. Then:
 ```
 
 ```powershell
-.\.venv\Scripts\python -m uvicorn nexus.main:app --port 8000 --reload
+.\.venv\Scripts\python -m uvicorn nexus.main:app --port 8000 --reload --no-access-log
 ```
 
 Frontend (second terminal):
@@ -188,9 +193,18 @@ Open **Knowledge Base** (`/api/v1/memory`, `/api/v1/knowledge/*`).
     is audited.
 - **Documents:** plain text, Markdown, CSV or JSON files up to 1 MB. The browser reads the file and sends
   its text. Drafts that agents save appear here too.
-- **Search:** keyword-based, across memories and documents, and always limited to the user's workspace and
-  visibility first. Agents use the same search through the `search_knowledge` tool, on behalf of the goal
-  owner. Semantic (pgvector) search is planned.
+- **Search:** across memories and documents, always limited to the user's workspace and visibility first.
+  Agents use the same search through the `search_knowledge` tool, on behalf of the goal owner.
+  - **Exact words** (keyword) search always works.
+  - **By meaning** (semantic) search is on when `NEXUS_EMBEDDING_MODEL` is set. It uses any
+    OpenAI-compatible `/embeddings` endpoint (OpenAI, or a local Ollama with e.g. `nomic-embed-text`).
+    Memory and document text is sent to that service. The worker embeds new and edited memories and
+    document passages (about 1,200 characters, overlapping) in the background.
+  - **Best match** (the default) combines both rankings. If the embeddings service is down, it shows
+    keyword results and says so.
+  - Vectors are stored as JSON and compared inside the API (up to `NEXUS_SEMANTIC_SEARCH_MAX_ITEMS`,
+    default 3,000 per search). pgvector is not used.
+  - Changing the model re-embeds everything automatically.
 - **No secrets:** anything that looks like a password, API key, private key, token or card number is
   refused (422 `secret_detected`) and never stored.
 
@@ -336,21 +350,68 @@ setting it up in the app takes over for that workspace.
 integration (no need to re-enter credentials: saving re-encrypts them) before removing the old key. If the key is
 lost, the connection test reports that the saved credentials can't be decrypted; enter them again.
 
+## Automations
+
+**Automations** starts a goal on a schedule: every few hours, every day at a time, or on chosen weekdays at
+a time, in a time zone you pick (09:00 stays 09:00 across daylight-saving changes).
+
+- Each run is an ordinary goal owned by the automation's creator. It is planned, can wait for plan review
+  (on by default), and every sensitive action still needs approval.
+- The creator's account and permission to create goals are checked again on every run. If they're gone,
+  the automation pauses itself and says why.
+- A run is **skipped** (and recorded) while the previous run's goal is still in progress, or while the
+  emergency stop is on. After downtime, missed runs aren't replayed: it runs once, then continues on schedule.
+- Only the creator can edit an automation or use **Run now**, because it acts with their permissions.
+  Workspace admins can pause or delete it. Deleting keeps the goals it started.
+
+## Sign in with an identity provider (OIDC)
+
+Password sign-in always works. To add single sign-on (Okta, Microsoft Entra ID, Google, Keycloak and
+others), register NEXUS with your provider as a confidential web app with the redirect URI
+`https://<your NEXUS address>/api/v1/auth/oidc/callback`, then set:
+
+```
+NEXUS_OIDC_ISSUER=https://login.example.com/        # must match the provider's discovery document
+NEXUS_OIDC_CLIENT_ID=...
+NEXUS_OIDC_CLIENT_SECRET=...
+NEXUS_OIDC_REDIRECT_URI=https://nexus.example.com/api/v1/auth/oidc/callback
+NEXUS_OIDC_PROVIDER_NAME=Okta                        # shown on the button
+NEXUS_OIDC_ALLOWED_DOMAINS=["example.com"]           # optional
+NEXUS_OIDC_AUTO_CREATE=false                         # true: unknown people join as members
+```
+
+How a person is matched:
+
+- By the provider's issuer and subject.
+- The first time, an existing account with the same **verified** email is linked. An account that is
+  already linked to another identity is refused.
+- Unknown people are refused unless auto-create is on. Auto-create works only when there is exactly one
+  workspace, and they join it as members.
+
+The flow is Authorization Code with PKCE. The ID token is checked on the server: signature with the
+provider's published keys (asymmetric algorithms only), issuer, audience, expiry and nonce. A refused sign-in
+returns to the sign-in page with a short reason; the details are in the audit log. Only connect a provider
+you trust to verify email addresses.
+
 ## Run with Docker Compose (PostgreSQL + Redis)
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Fill in `POSTGRES_PASSWORD`, `NEXUS_JWT_SECRET` and `NEXUS_SECRETS_KEY` in `.env`. Then:
+Fill in `POSTGRES_PASSWORD`, `NEXUS_JWT_SECRET`, `NEXUS_SECRETS_KEY` and `NEXUS_BOOTSTRAP_TOKEN` in `.env`. Then:
 
 ```powershell
 docker compose up --build
 ```
 
-The API container runs `alembic upgrade head` on start. A separate `worker` service runs tasks. Web:
-http://localhost:3000, API: http://localhost:8000.
+The API container runs `alembic upgrade head` on start. A separate `worker` service runs tasks,
+automations and embeddings. Web: http://localhost:3000, API: http://localhost:8000.
 Ports are bound to 127.0.0.1 only.
+
+> The Compose file and Dockerfiles have **not been run** on the build machine (no Docker there). The same
+> setup without containers was verified: PostgreSQL 18, Redis 8, the API in production mode and
+> `python -m nexus.worker` as a separate process, with the browser end-to-end tests passing against it.
 
 ## Tests
 
@@ -359,13 +420,37 @@ cd apps/api; .\.venv\Scripts\python -m pytest
 ```
 
 ```powershell
-cd apps/web; npm run lint; npm test; npm run build
+cd apps/web; npm run lint; npm run typecheck; npm test; npm run build
 ```
 
 The backend run also includes the device agent's tests in `apps/local-node/tests`.
 
 Backend tests run against the real Alembic migrations on a temporary SQLite database. One test also checks
 that the migrations match the models.
+
+**On PostgreSQL and Redis:** point the tests at a server and every test gets its own database, cloned from
+a migrated template:
+
+```powershell
+$env:NEXUS_TEST_DATABASE_URL="postgresql+psycopg://user:password@127.0.0.1:5432/postgres"; $env:NEXUS_TEST_REDIS_URL="redis://127.0.0.1:6379/0"; .\.venv\Scripts\python -m pytest
+```
+
+Two tests run only there: the PostgreSQL trigger that keeps the audit log append-only, and rate limits
+shared through Redis.
+
+**End to end (Playwright):** starts its own API (fresh database, real migrations) on port 8100, a production
+web build on port 3100, and two test doubles: a stub model and an SMTP sink (`apps/web/e2e/stubs.py`). It
+walks the critical path in Chromium: first-run setup, a goal, plan review, an email that waits for approval,
+exactly one email after approval, a verified goal, the audit log, sign-out. It doesn't touch a running dev
+setup.
+
+```powershell
+cd apps/web; npx playwright install chromium; $env:E2E_PYTHON="..\api\.venv\Scripts\python.exe"; npm run e2e
+```
+
+Add `E2E_DATABASE_URL` (a PostgreSQL server), `E2E_REDIS_URL` and `E2E_SEPARATE_WORKER=1` to run the same
+tests against the production setup. CI (`.github/workflows/ci.yml`) runs all of this: SQLite, PostgreSQL +
+Redis, dependency audits, web checks and Playwright.
 
 ## Security model (implemented so far)
 
@@ -385,11 +470,18 @@ that the migrations match the models.
 - **Audit:** the audit log is append-only. The ORM blocks updates and deletes, and on PostgreSQL a database
   trigger blocks them too. Sensitive keys are redacted. Failed logins and permission denials are recorded
   in a separate transaction, so the error rollback can't erase them.
-- **Rate limiting:** login and bootstrap are rate-limited per IP. Limits are shared through Redis when it's
-  configured, and in-process otherwise.
+- **Rate limiting:** sign-in, bootstrap, SSO and node pairing are limited per IP. Endpoints that start
+  work or call a model are limited per user: goals 30/min, chat turns 30/min (REST and WebSocket),
+  documents 30/min, memories 60/min, speech 30–60/min, WebSocket tickets 60/min.
+  `NEXUS_USER_RATE_LIMIT_SCALE` multiplies all of the per-user limits. Limits are shared through Redis
+  when it's configured, and in-process otherwise.
+- **Re-entered passwords:** a wrong password at a confirmation prompt returns `401 reauth_failed`. The web
+  app never retries it, so each attempt is audited once.
 - **Production guardrails:** `NEXUS_ENVIRONMENT=production` refuses to start without a strong JWT secret,
   a bootstrap token, secure cookies, PostgreSQL and `NEXUS_SECRETS_KEY`.
-- **Secrets:** nothing is hardcoded. Logs and validation errors never echo submitted values.
+- **Secrets:** nothing is hardcoded. Logs and validation errors never echo submitted values. Run uvicorn
+  with `--no-access-log` (the Dockerfile does): NEXUS logs each request itself without query strings,
+  while uvicorn's access log would print WebSocket tickets.
 - **Local nodes:** devices are trusted only after an admin confirms their key fingerprint and re-enters
   their password. Nodes connect outbound only. Requests and results are Ed25519-signed and replay-checked
   in both directions. Each node pins the server key, so a forged or edited job is refused on the device.
@@ -411,6 +503,14 @@ that the migrations match the models.
   Send stdout to your log stack (Loki, CloudWatch, Datadog and similar).
 - **Health checks:** use `/health/live` as the liveness probe and `/health/ready` for readiness. Readiness
   returns 503 when the database is down.
+- **Metrics:** set `NEXUS_METRICS_TOKEN` and scrape `GET /metrics` with `Authorization: Bearer <token>`
+  (otherwise it returns 404).
+  - Request counts and latency per route template, counted per API process.
+  - Workload read from the database at scrape time: tasks by status, pending approvals, local nodes,
+    integrations, tool executions by outcome, model tokens used.
+  - `nexus_metrics_database_up` turns 0 if that read fails.
+  - Useful alerts: pending approvals growing, `nexus_tasks{status="failed"}` rising, 5xx responses, the
+    database gauge at 0.
 - **Backups (PostgreSQL):**
   - Back up: `docker compose exec postgres pg_dump -U nexus -Fc nexus > nexus.dump`
   - Restore: `docker compose exec -T postgres pg_restore -U nexus -d nexus --clean < nexus.dump`
@@ -419,5 +519,8 @@ that the migrations match the models.
   - Put TLS termination in front of `web`, and set `NEXUS_COOKIE_SECURE=true`.
   - Use managed PostgreSQL and Redis, and inject secrets from a secret manager.
   - Run `alembic upgrade head` as a release step.
-  - Before exposing the service beyond a trusted network, add OIDC login (planned; `users.identity_subject`
-    is reserved for it).
+  - Keep `NEXUS_SECRETS_KEY` in the secret manager and back it up separately from the database: without it,
+    saved integration credentials can't be decrypted.
+  - Run the worker (`python -m nexus.worker`) as its own service with `NEXUS_EMBEDDED_WORKER=false`. It
+    runs tasks, automations, expiries and embeddings, and is safe to run more than once.
+  - Optionally connect your identity provider (see the OIDC section above).

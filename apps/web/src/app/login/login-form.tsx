@@ -7,12 +7,37 @@ import { nexus } from "@/lib/api";
 
 type Mode = "loading" | "login" | "bootstrap";
 
+// Why single sign-on was refused (the server sends only a code; details are in the audit log).
+const SSO_ERRORS: Record<string, string> = {
+  no_account: "There is no NEXUS account for that identity. Ask a workspace owner to add you.",
+  email_unverified: "Your identity provider didn't confirm your email address, so NEXUS can't match your account.",
+  domain_not_allowed: "Accounts from that email domain can't use single sign-on here.",
+  identity_conflict: "This NEXUS account is already linked to a different identity.",
+  account_disabled: "This NEXUS account is disabled.",
+  provider_denied: "The identity provider didn't complete the sign-in.",
+  not_configured: "Single sign-on isn't set up on this server.",
+};
+export function ssoErrorMessage(code: string): string {
+  return SSO_ERRORS[code] ?? "Single sign-on failed. Please try again; if it keeps failing, ask an owner to check the audit log.";
+}
+
 export function LoginForm() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("loading");
   const [tokenRequired, setTokenRequired] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  // A refused single sign-on comes back as /login?sso_error=<code>. Read once on the client; nothing
+  // is rendered from it until the status check finishes, so server and client markup agree.
+  const [error, setError] = useState<unknown>(() => {
+    if (typeof window === "undefined") return null;
+    const code = new URLSearchParams(window.location.search).get("sso_error");
+    return code ? new Error(ssoErrorMessage(code)) : null;
+  });
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<{ enabled: boolean; name: string } | null>(null);
+
+  useEffect(() => {
+    nexus.authProviders().then((p) => setSso(p.oidc)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     nexus
@@ -92,6 +117,15 @@ export function LoginForm() {
           {busy ? "Please wait…" : mode === "bootstrap" ? "Create workspace" : "Sign in"}
         </Button>
       </form>
+      {mode === "login" && sso?.enabled && (
+        <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4">
+          {/* A full navigation: the server redirects to the identity provider. */}
+          <a href="/api/v1/auth/oidc/login"
+            className="inline-flex items-center justify-center rounded-ctl border border-line px-4 py-2 text-sm font-medium text-fg hover:bg-surface-2">
+            Sign in with {sso.name}
+          </a>
+        </div>
+      )}
     </Card>
   );
 }

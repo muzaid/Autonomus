@@ -41,7 +41,10 @@ class Memory(UUIDPk, Timestamps, Base):
     source_type: Mapped[str] = mapped_column(String(30), default="user")  # user | agent | document | conversation
     source_ref: Mapped[str | None] = mapped_column(String(300))
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
-    embedding: Mapped[list | None] = mapped_column(JSONType)  # pgvector column planned for Phase 8
+    # Semantic search: vector from the configured embeddings model (JSON list of floats), and which
+    # model made it. NULL = not embedded yet (the worker fills it in).
+    embedding: Mapped[list | None] = mapped_column(JSONType)
+    embedding_model: Mapped[str | None] = mapped_column(String(120))
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
@@ -56,6 +59,20 @@ class KnowledgeDocument(UUIDPk, Timestamps, Base):
     text_content: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="indexed")
     meta: Mapped[dict] = mapped_column("metadata", JSONType, default=dict)
+
+
+class KnowledgeChunk(UUIDPk, Base):
+    """A passage of a knowledge document, the unit semantic search compares against."""
+
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (Index("ix_knowledge_chunks_document_idx", "document_id", "idx"),)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_documents.id", ondelete="CASCADE"))
+    idx: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list | None] = mapped_column(JSONType)
+    embedding_model: Mapped[str | None] = mapped_column(String(120), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Integration(UUIDPk, Timestamps, Base):

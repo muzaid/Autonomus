@@ -65,3 +65,16 @@ def require(*perms: str) -> Callable[..., Principal]:
         return principal
 
     return _dep
+
+
+def limit(bucket: str, per_minute: int) -> Callable[..., None]:
+    """Per-user rate limit for endpoints that start work or call a model (shared through Redis when
+    configured). NEXUS_USER_RATE_LIMIT_SCALE multiplies every limit (e.g. 0.5 to halve them)."""
+    from nexus.core.config import get_settings
+    from nexus.core.ratelimit import get_rate_limiter
+
+    def _dep(principal: CurrentPrincipal) -> None:
+        allowed = max(1, int(per_minute * get_settings().user_rate_limit_scale))
+        get_rate_limiter().hit(f"user:{bucket}:{principal.user_id}", limit=allowed, window_seconds=60)
+
+    return _dep

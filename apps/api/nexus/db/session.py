@@ -24,7 +24,9 @@ def make_engine(url: str) -> Engine:
             cur.close()
 
         return engine
-    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=20, future=True)
+    # Every PostgreSQL session works in UTC, whatever the server's default time zone is.
+    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=20, future=True,
+                         connect_args={"options": "-c timezone=UTC"})
 
 
 def get_engine() -> Engine:

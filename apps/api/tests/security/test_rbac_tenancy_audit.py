@@ -130,3 +130,26 @@ def test_sensitive_values_never_returned(client, owner):
     assert STRONG_PW not in events.text
     health = client.get("/health/ready").text
     assert "sk-" not in health
+
+
+def test_postgres_trigger_blocks_raw_sql_changes_to_the_audit_trail(client, owner, fake_llm):
+    """Below the ORM: even raw SQL can't edit or delete audit and task-event rows on PostgreSQL."""
+    import pytest
+    from sqlalchemy import text
+
+    from nexus.db.session import get_engine
+
+    engine = get_engine()
+    if engine.dialect.name != "postgresql":
+        pytest.skip("the append-only trigger exists only on PostgreSQL (SQLite relies on the ORM guard)")
+    r = client.post("/api/v1/goals", json={"title": "t", "objective": "o"}, headers=bearer(owner["access_token"]))
+    assert r.status_code == 201  # creates task events as well as audit entries
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM task_events")).scalar() > 0
+    for sql in ("UPDATE audit_logs SET outcome = 'tampered'", "DELETE FROM audit_logs",
+                "UPDATE task_events SET event_type = 'x'", "DELETE FROM task_events"):
+        with engine.connect() as c, pytest.raises(Exception, match="append-only"):
+            c.execute(text(sql))
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM audit_logs WHERE outcome = 'tampered'")).scalar() == 0
+        assert c.execute(text("SELECT count(*) FROM audit_logs")).scalar() > 0

@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
 
-from nexus.api.deps import DB, require
+from nexus.api.deps import DB, require, limit
 from nexus.models import Conversation, Message
 from nexus.schemas.common import Page
 from nexus.schemas.work import ConversationCreate, ConversationOut, ConversationUpdate, MessageCreate, MessageOut
@@ -60,7 +60,7 @@ def list_messages(cid: uuid.UUID, db: DB, p: Chat) -> list[MessageOut]:
     return [MessageOut.model_validate(m) for m in rows]
 
 
-@router.post("/{cid}/messages", response_model=list[MessageOut], status_code=201,
+@router.post("/{cid}/messages", response_model=list[MessageOut], status_code=201, dependencies=[Depends(limit("chat", 30))],
              summary="Send a message and wait for the full reply (use the chat WebSocket for streaming)")
 def send_message(cid: uuid.UUID, body: MessageCreate, db: DB, p: Chat) -> list[MessageOut]:
     c = _conv(db, p, cid)

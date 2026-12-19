@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from nexus.api.deps import DB, client_ip, require
+from nexus.api.deps import DB, client_ip, require, limit
 from nexus.core.config import get_settings
 from nexus.core.errors import AppError
 from nexus.models import Message, VoiceSession
@@ -88,7 +88,7 @@ def list_providers(_: Voice) -> dict[str, Any]:
     }
 
 
-@router.post("/sessions", response_model=SessionOut, status_code=201, summary="Start a voice session")
+@router.post("/sessions", response_model=SessionOut, status_code=201, summary="Start a voice session", dependencies=[Depends(limit("voice", 30))])
 def create_session(body: SessionCreate, db: DB, p: Voice) -> SessionOut:
     _check_provider(body.stt_provider)
     _check_provider(body.tts_provider)
@@ -157,7 +157,7 @@ class STTBody(BaseModel):
     language: str | None = Field(default=None, max_length=10)
 
 
-@router.post("/stt", summary="Transcribe audio with the server speech provider (audio is not stored)")
+@router.post("/stt", summary="Transcribe audio with the server speech provider (audio is not stored)", dependencies=[Depends(limit("speech", 30))])
 def speech_to_text(body: STTBody, _: Voice) -> dict[str, Any]:
     try:
         audio = base64.b64decode(body.audio_base64, validate=True)
@@ -174,7 +174,7 @@ class TTSBody(BaseModel):
     voice: str | None = Field(default=None, max_length=100)
 
 
-@router.post("/tts", summary="Synthesize speech with the server provider", response_class=Response)
+@router.post("/tts", summary="Synthesize speech with the server provider", response_class=Response, dependencies=[Depends(limit("speech", 60))])
 def text_to_speech(body: TTSBody, _: Voice) -> Response:
     if body.voice and body.voice not in providers.SERVER_VOICES:
         raise AppError("Unknown voice", code="bad_voice", status_code=422)

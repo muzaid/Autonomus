@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 
-from nexus.api.deps import DB, client_ip, require
+from nexus.api.deps import DB, client_ip, require, limit
 from nexus.api.serializers import task_out
 from nexus.core.errors import NotFound
 from nexus.models import Goal
@@ -43,7 +43,7 @@ def _audit(db, p: Principal, request: Request, action: str, g: Goal, **details):
     )
 
 
-@router.post("", response_model=GoalDetail, status_code=201, summary="Create a goal and start planning")
+@router.post("", response_model=GoalDetail, status_code=201, summary="Create a goal and start planning", dependencies=[Depends(limit("goals", 30))])
 def create(body: GoalCreate, request: Request, db: DB, p: Write) -> GoalDetail:
     if body.conversation_id:
         get_conversation(db, workspace_id=p.workspace_id, user_id=p.user_id, conversation_id=body.conversation_id)
@@ -106,7 +106,7 @@ def cancel(goal_id: uuid.UUID, request: Request, db: DB, p: Write) -> GoalDetail
     return _out(db, g, detail=True)
 
 
-@router.post("/{goal_id}/clarify", response_model=GoalDetail, summary="Answer the orchestrator's questions and re-plan")
+@router.post("/{goal_id}/clarify", response_model=GoalDetail, summary="Answer the orchestrator's questions and re-plan", dependencies=[Depends(limit("goals", 30))])
 def clarify(goal_id: uuid.UUID, body: ClarifyRequest, request: Request, db: DB, p: Write) -> GoalDetail:
     g = _get(db, p, goal_id)
     goals.answer_clarifications(db, g, [a.model_dump() for a in body.answers], user_id=p.user_id)

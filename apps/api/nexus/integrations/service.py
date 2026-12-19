@@ -136,7 +136,7 @@ def _check_password(db: Session, user_id: uuid.UUID, password: str | None, *, wo
         audit.record_independent(action="integration.step_up", outcome="failure", actor_type="user",
                                  actor_id=user_id, workspace_id=workspace_id, resource_type="integration",
                                  resource_id=key, ip=ip)
-        raise Unauthorized("Re-enter your password to change this integration's credentials or permissions")
+        raise Unauthorized("Re-enter your password to change this integration's credentials or permissions", code="reauth_failed")
 
 
 def _validated_config(conn: Connector, config: dict[str, Any]) -> dict[str, Any]:

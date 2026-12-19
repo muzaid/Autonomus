@@ -34,9 +34,25 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
 
+    # Single sign-on (OpenID Connect, Authorization Code + PKCE). On when issuer, client ID and redirect
+    # URI are set. The redirect URI is the public web address + /api/v1/auth/oidc/callback.
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    oidc_redirect_uri: str | None = None
+    oidc_scopes: str = "openid email profile"
+    oidc_provider_name: str = "single sign-on"
+    # Email domains allowed to sign in this way (empty = any verified email).
+    oidc_allowed_domains: list[str] = Field(default_factory=list)
+    # Unknown people are refused unless this is on; then they become members of the (only) workspace.
+    oidc_auto_create: bool = False
+    oidc_post_login_path: str = "/app"
+
     # Rate limiting (per client IP + route bucket)
     login_rate_limit: int = 10
     login_rate_window_seconds: int = 60
+    # Multiplies the per-user limits on endpoints that start work or call a model (see api.deps.limit).
+    user_rate_limit_scale: float = 1.0
 
     # AI providers (only presence is reported; values never logged or returned)
     # auto = first configured of anthropic, openai_compatible, local
@@ -85,6 +101,19 @@ class Settings(BaseSettings):
     node_job_claim_ttl_seconds: int = 600  # a queued job must be claimed within this time
     node_lease_grace_seconds: int = 30  # added to the tool timeout to form the execution lease
     node_offline_after_seconds: int = 90
+
+    # Semantic memory search (off unless a model is set). Any OpenAI-compatible POST {base}/embeddings
+    # works (OpenAI, Ollama, vLLM, ...). Base URL and key default to the OpenAI-compatible settings.
+    # Memory and document text is sent to this service to be embedded.
+    embedding_model: str | None = None
+    embedding_base_url: str | None = None
+    embedding_api_key: str | None = None
+    embedding_batch_size: int = 32
+    semantic_search_max_items: int = 3000
+    semantic_min_similarity: float = 0.3  # cosine; tune per model (unrelated text scores lower)
+
+    # Monitoring: GET /metrics (Prometheus) is served only when this bearer token is set.
+    metrics_token: str | None = None
 
     # Integrations
     # Fernet keys (urlsafe base64, 32 bytes) that encrypt saved integration credentials, comma-separated:

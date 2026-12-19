@@ -11,6 +11,7 @@ import os
 import signal
 import socket
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +33,7 @@ class Worker:
         self.poll_seconds = poll_seconds if poll_seconds is not None else s.worker_poll_seconds
         self._stop = threading.Event()
         self._slots = threading.Semaphore(self.max_parallel)
+        self._embed_retry_at = 0.0  # monotonic time before which embedding is not retried
         self._pool = ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="nexus-task")
         self._thread: threading.Thread | None = None
 
@@ -69,9 +71,50 @@ class Worker:
         finally:
             db.close()
 
+    def fire_automations(self) -> None:
+        """Start automations that are due (own transaction: a failure here can't undo other work)."""
+        from nexus.automations.service import fire_due
+
+        db = SessionLocal()
+        try:
+            fire_due(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("automation_scheduler_failed")
+        finally:
+            db.close()
+
+    def embed_knowledge(self) -> None:
+        """Embed new or edited memories and passages for semantic search (own transaction). After a
+        failure it waits a minute before trying again, so a down service isn't hammered."""
+        from nexus.ai import embeddings
+        from nexus.services.knowledge import embed_pending, index_missing_documents
+
+        if time.monotonic() < self._embed_retry_at:
+            return
+        db = SessionLocal()
+        try:
+            index_missing_documents(db)
+            if embeddings.configured():
+                embed_pending(db)
+            db.commit()
+        except embeddings.EmbeddingsUnavailable as exc:
+            db.rollback()
+            self._embed_retry_at = time.monotonic() + 60
+            log.warning("embedding_failed", extra={"reason": str(exc)})
+        except Exception:
+            db.rollback()
+            self._embed_retry_at = time.monotonic() + 60
+            log.exception("embedding_crashed")
+        finally:
+            db.close()
+
     def tick(self) -> int:
         """Claim and dispatch as many tasks as there are free slots. Returns number dispatched."""
+        self.fire_automations()
         self.expire_approvals()
+        self.embed_knowledge()
         dispatched = 0
         while self._slots.acquire(blocking=False):
             db = SessionLocal()
@@ -93,6 +136,7 @@ class Worker:
     def run_until_idle(self, max_rounds: int = 200) -> None:
         """Synchronously drain runnable work (used by tests)."""
         for _ in range(max_rounds):
+            self.fire_automations()
             self.expire_approvals()
             db = SessionLocal()
             try:

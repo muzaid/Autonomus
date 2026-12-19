@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from nexus.api.deps import DB, client_ip, require
+from nexus.api.deps import DB, client_ip, require, limit
 from nexus.core.errors import NotFound
 from nexus.db.base import utcnow
 from nexus.models import Goal, KnowledgeDocument, Memory, Task, ToolExecution
@@ -87,7 +87,7 @@ def list_memory(db: DB, p: MemRead, q: str | None = None, scope: str | None = No
     return Page(items=[_mem_out(m) for m in rows], total=total, limit=limit, offset=offset)
 
 
-@router.post("/memory", response_model=MemoryOut, status_code=201)
+@router.post("/memory", response_model=MemoryOut, status_code=201, dependencies=[Depends(limit("memory", 60))])
 def create_memory(body: MemoryIn, request: Request, db: DB, p: MemWrite) -> MemoryOut:
     kb.check_no_secrets(body.content)
     m = Memory(
@@ -108,6 +108,8 @@ def update_memory(mid: uuid.UUID, body: MemoryPatch, request: Request, db: DB, p
     m = _get_mem(db, p, mid, for_write=True)
     if body.content is not None:
         kb.check_no_secrets(body.content)
+        if body.content != m.content:
+            m.embedding, m.embedding_model = None, None  # re-embedded by the worker
         m.content = body.content
     if body.kind is not None:
         m.kind = body.kind
@@ -197,7 +199,7 @@ def list_documents(db: DB, p: MemRead, status: str | None = None,
     return Page(items=[_doc_out(d) for d in rows], total=total, limit=limit, offset=offset)
 
 
-@router.post("/knowledge/documents", response_model=DocumentDetail, status_code=201,
+@router.post("/knowledge/documents", response_model=DocumentDetail, status_code=201, dependencies=[Depends(limit("documents", 30))],
              summary="Add a text document (the browser reads .txt/.md/.csv/.json files and sends their text)")
 def create_document(body: DocumentIn, request: Request, db: DB, p: DocWrite) -> DocumentDetail:
     kb.check_no_secrets(body.title, body.content)
@@ -207,6 +209,7 @@ def create_document(body: DocumentIn, request: Request, db: DB, p: DocWrite) -> 
                           status="indexed", meta={"source": "upload"})
     db.add(d)
     db.flush()
+    kb.index_document(db, d)  # passages for semantic search (embedded in the background)
     audit.record(db, action="knowledge.upload", outcome="success", actor_type="user", actor_id=p.user_id,
                  workspace_id=p.workspace_id, resource_type="document", resource_id=d.id,
                  details={"size": d.size_bytes, "mime": d.mime_type}, ip=client_ip(request))
@@ -227,11 +230,16 @@ def delete_document(did: uuid.UUID, request: Request, db: DB, p: DocWrite) -> Re
     return Response(status_code=204)
 
 
-@router.get("/knowledge/search", summary="Keyword search across your memories and workspace documents")
+@router.get("/knowledge/search", summary="Search your memories and workspace documents (keyword, semantic or both)")
 def search_knowledge(db: DB, p: MemRead, q: Annotated[str, Query(min_length=1, max_length=500)],
-                     limit: Annotated[int, Query(ge=1, le=50)] = 20) -> dict[str, Any]:
-    hits = kb.search(db, workspace_id=p.workspace_id, user_id=p.user_id, query=q, limit=limit)
-    return {"query": q, "results": [h.__dict__ for h in hits]}
+                     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+                     mode: Annotated[Literal["auto", "keyword", "semantic"], Query()] = "auto") -> dict[str, Any]:
+    from nexus.ai import embeddings
+
+    hits, used, note = kb.search_with_mode(db, workspace_id=p.workspace_id, user_id=p.user_id, query=q, limit=limit,
+                                           mode=mode)
+    return {"query": q, "mode": used, "note": note, "semantic_available": embeddings.configured(),
+            "results": [h.__dict__ for h in hits]}
 
 
 # ----------------------------------------------------------------- research

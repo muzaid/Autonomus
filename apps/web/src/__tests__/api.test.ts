@@ -27,6 +27,14 @@ describe("api client", () => {
     expect(f.mock.calls.map((c) => c[0])).toEqual(["/api/v1/users/me", "/api/v1/auth/refresh", "/api/v1/users/me"]);
   });
 
+  it("never resends a rejected re-entered password", async () => {
+    const f = vi.fn().mockResolvedValue(json(401, { error: { code: "reauth_failed", message: "Re-enter your password" } }));
+    setFetch(f);
+    const err = await api("/api/v1/integrations/github", { method: "PUT", body: "{}" }).catch((e) => e);
+    expect(err).toMatchObject({ status: 401, code: "reauth_failed" });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it("surfaces the API error envelope", async () => {
     setFetch(vi.fn().mockResolvedValue(json(403, { error: { code: "forbidden", message: "nope", details: { missing: ["x"] } } })));
     const err = await api("/api/v1/audit/events").catch((e) => e);

@@ -4,46 +4,67 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 import { useSession } from "@/components/session";
 import { Button, Card, ErrorNote, Field, cx, formatTime } from "@/components/ui";
 import { AGENT_LABELS, Prose } from "@/components/work-ui";
-import { knowledge, type KnowledgeDoc, type Memory, type SearchHit } from "@/lib/api";
+import { knowledge, type KnowledgeDoc, type Memory, type SearchMode, type SearchResponse } from "@/lib/api";
 
 const KINDS: Memory["kind"][] = ["fact", "preference", "project", "goal", "decision"];
 const TEXT_TYPES: Record<string, string> = { md: "text/markdown", markdown: "text/markdown", txt: "text/plain", csv: "text/csv", json: "application/json" };
 
 function Search() {
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [mode, setMode] = useState<SearchMode>("auto");
+  const [res, setRes] = useState<SearchResponse | null>(null);
   const [error, setError] = useState<unknown>(null);
   async function run(e: FormEvent) {
     e.preventDefault();
     if (!q.trim()) return;
     try {
-      setHits((await knowledge.search(q)).results);
+      setRes(await knowledge.search(q, mode));
       setError(null);
     } catch (err) {
       setError(err);
     }
   }
+  const hits = res?.results ?? null;
   return (
     <Card title="Search">
-      <form onSubmit={run} className="flex gap-2" role="search">
+      <form onSubmit={run} className="flex flex-wrap gap-2" role="search">
         <label htmlFor="kq" className="sr-only">Search memory and documents</label>
         <input id="kq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your memories and workspace documents"
-          className="flex-1 rounded-ctl border border-line bg-canvas px-3 py-2 text-sm" />
+          className="min-w-60 flex-1 rounded-ctl border border-line bg-canvas px-3 py-2 text-sm" />
+        <label htmlFor="kmode" className="sr-only">Search mode</label>
+        <select id="kmode" value={mode} onChange={(e) => setMode(e.target.value as SearchMode)}
+          className="rounded-ctl border border-line bg-canvas px-3 py-2 text-sm">
+          <option value="auto">Best match</option>
+          <option value="keyword">Exact words</option>
+          <option value="semantic">By meaning</option>
+        </select>
         <Button type="submit">Search</Button>
       </form>
       <ErrorNote error={error} />
+      {res?.note && <p role="status" className="mt-2 text-sm text-warning">{res.note}</p>}
       {hits && (
         <ul className="mt-3 flex flex-col gap-2 text-sm" aria-live="polite">
           {hits.length === 0 && <li className="text-muted">No matches.</li>}
-          {hits.map((h) => (
-            <li key={`${h.type}-${h.id}`} className="rounded-ctl border border-line p-3">
-              <p className="text-xs text-muted uppercase">{h.type} · {h.title}{h.meta.private ? " · private" : ""}</p>
-              <p className="mt-1">{h.snippet}</p>
-            </li>
-          ))}
+          {hits.map((h) => {
+            const matched = (h.meta.matched as string[] | undefined) ?? [];
+            return (
+              <li key={`${h.type}-${h.id}`} className="rounded-ctl border border-line p-3">
+                <p className="text-xs text-muted uppercase">
+                  {h.type} · {h.title}{h.meta.private ? " · private" : ""}
+                  {matched.length > 0 && ` · matched ${matched.map((m) => (m === "semantic" ? "by meaning" : "words")).join(" and ")}`}
+                </p>
+                <p className="mt-1">{h.snippet}</p>
+              </li>
+            );
+          })}
         </ul>
       )}
-      <p className="mt-2 text-xs text-muted">Keyword search. Agents use the same search (search_knowledge tool) on behalf of the goal owner.</p>
+      <p className="mt-2 text-xs text-muted">
+        {res && !res.semantic_available
+          ? "Matching exact words only: meaning-based search needs an embeddings model on the server (NEXUS_EMBEDDING_MODEL)."
+          : "Best match combines exact words and meaning."}{" "}
+        Agents use the same search (search_knowledge tool) on behalf of the goal owner.
+      </p>
     </Card>
   );
 }

@@ -108,7 +108,7 @@ def update_me(body: ProfileUpdate, principal: CurrentPrincipal, db: DB) -> MeOut
 def change_password(body: PasswordChange, request: Request, principal: CurrentPrincipal, db: DB) -> Response:
     user = db.get(User, principal.user_id)
     if not user.password_hash or not verify_password(body.current_password, user.password_hash):
-        raise Unauthorized("Current password is incorrect")
+        raise Unauthorized("Current password is incorrect", code="reauth_failed")
     user.password_hash = hash_password(body.new_password)
     revoked = auth_service.revoke_all_sessions(db, user.id, except_session=principal.session_id)
     audit.record(

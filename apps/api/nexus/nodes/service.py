@@ -118,7 +118,7 @@ def _check_password(db: Session, user_id: uuid.UUID, password: str | None, *, wo
     if not password or not user or not user.password_hash or not verify_password(password, user.password_hash):
         audit.record_independent(action="node.step_up", outcome="failure", actor_type="user", actor_id=user_id,
                                  workspace_id=workspace_id, resource_type="local_node", resource_id=node_id, ip=ip)
-        raise Unauthorized("Re-enter your password to change what this device can access")
+        raise Unauthorized("Re-enter your password to change what this device can access", code="reauth_failed")
 
 
 def _grant(node: LocalNode, capabilities: list[str], roots: list[dict[str, Any]]) -> tuple[list[str], list[dict]]:

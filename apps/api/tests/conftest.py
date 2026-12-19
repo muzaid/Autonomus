@@ -30,11 +30,57 @@ def migrate(url: str) -> None:
     command.upgrade(cfg, "head")
 
 
+PG_URL = os.environ.get("NEXUS_TEST_DATABASE_URL", "")  # e.g. postgresql+psycopg://user:pw@127.0.0.1:5432/postgres
+
+
+def _pg_admin():
+    from sqlalchemy import create_engine
+
+    return create_engine(PG_URL, isolation_level="AUTOCOMMIT")
+
+
+@pytest.fixture(scope="session")
+def _pg_template():
+    """PostgreSQL mode: migrate one template database; each test clones it (fast, fully isolated)."""
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    admin = _pg_admin()
+    with admin.connect() as c:
+        c.execute(text("DROP DATABASE IF EXISTS nexus_test_template"))
+        c.execute(text("CREATE DATABASE nexus_test_template"))
+    url = make_url(PG_URL).set(database="nexus_test_template").render_as_string(hide_password=False)
+    migrate(url)
+    from sqlalchemy import create_engine
+
+    create_engine(url).dispose()
+    yield
+    with admin.connect() as c:
+        c.execute(text("DROP DATABASE IF EXISTS nexus_test_template WITH (FORCE)"))
+    admin.dispose()
+
+
 @pytest.fixture()
-def db_url(tmp_path) -> str:
-    url = f"sqlite:///{(tmp_path / 'nexus.db').as_posix()}"
-    migrate(url)  # tests always run against the real migrations, not create_all
-    return url
+def db_url(tmp_path, request) -> str:
+    if not PG_URL:
+        url = f"sqlite:///{(tmp_path / 'nexus.db').as_posix()}"
+        migrate(url)  # tests always run against the real migrations, not create_all
+        yield url
+        return
+    import uuid as _uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    request.getfixturevalue("_pg_template")
+    name = f"nexus_test_{_uuid.uuid4().hex[:12]}"
+    admin = _pg_admin()
+    with admin.connect() as c:
+        c.execute(text(f'CREATE DATABASE "{name}" TEMPLATE nexus_test_template'))
+    yield make_url(PG_URL).set(database=name).render_as_string(hide_password=False)
+    with admin.connect() as c:
+        c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    admin.dispose()
 
 
 @pytest.fixture()

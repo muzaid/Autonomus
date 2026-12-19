@@ -41,6 +41,8 @@ const TASK_STYLES: Record<string, string> = {
   not_configured: "bg-slate-500/20 text-muted",
   turned_off: "bg-slate-500/20 text-muted",
   not_available: "bg-slate-500/20 text-muted",
+  started: "bg-success/15 text-success",
+  skipped: "bg-warning/15 text-warning",
 };
 
 /** Status pill with text label (never colour alone). Animated dot only for live states. */

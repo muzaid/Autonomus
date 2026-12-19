@@ -1,8 +1,84 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · Phase 7 (Integrations) complete; no connector has been run against its real service yet (see below)_
+_Last updated: 2026-12-19 · Phase 8 (Production readiness) complete: all phases built. Not run here: Docker images, live third-party services (see each phase)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Definition of Done (first complete release)
+
+| # | Requirement | Status | How it was checked |
+|---|---|---|---|
+| 1 | Sign in securely | ✅ | Password sign-in, sessions, CSRF and rate limits: API tests and Playwright. OIDC single sign-on: tests against a simulated provider (not a real one) |
+| 2 | Open the dashboard | ✅ | Playwright, browser pane |
+| 3 | Chat with the AI | 🟡 | Streaming chat verified with a stub model. **The live Claude API has never been called here** (no key) |
+| 4 | Submit a goal | ✅ | Playwright |
+| 5 | See an execution plan | ✅ | Playwright (plan review), browser pane |
+| 6 | Watch agents execute tasks | ✅ | Browser pane, integration tests |
+| 7 | Track task progress | ✅ | Browser pane, integration tests |
+| 8 | Review and approve sensitive actions | ✅ | Playwright: an email waits for approval and is sent exactly once after it |
+| 9 | Inspect agent activity | ✅ | Playwright (activity log), browser pane |
+| 10 | Interactive agent map | ✅ | Browser pane |
+| 11 | Save and retrieve permitted memory | ✅ | Integration tests; semantic search against a simulated embeddings service |
+| 12 | Voice input and spoken output | 🟡 | Spoken output and interruption verified in a browser. **Microphone input still needs a manual check** |
+| 13 | Configure integrations | ✅ | Browser pane with local stand-ins; no real third-party account used |
+| 14 | Enroll and monitor a local node | ✅ | Real device agent, browser pane |
+| 15 | Run the platform through Docker | 🟡 | **Docker isn't installed here.** The same setup without containers (PostgreSQL 18, Redis 8, production mode, separate worker) passed the Playwright suite |
+
+## Phase 8 — Production readiness
+
+| Area | Status | Notes |
+|---|---|---|
+| Test suite on **PostgreSQL 18 + Redis 8** (local portable binaries) | ✅ | Each test gets its own database cloned from a migrated template (`NEXUS_TEST_DATABASE_URL`). 262/262 passed |
+| Bug fix found on PostgreSQL: timestamps came back in the database server's time zone (+02:00), not UTC | ✅ | Results are always converted to UTC, and every PostgreSQL session is set to UTC |
+| Audit-log append-only **trigger** on real PostgreSQL | ✅ | New test: raw SQL `UPDATE`/`DELETE` on `audit_logs` and `task_events` is refused |
+| Rate limits shared through real Redis; falls back to in-process limiting when Redis is down | ✅ | New test with two limiter instances |
+| Per-user rate limits on endpoints that start work or call a model (REST and WebSocket chat) | ✅ | `NEXUS_USER_RATE_LIMIT_SCALE` |
+| `reauth_failed` code for wrong re-entered passwords; the web client no longer retries them | ✅ | Fixes the duplicated audit entry noted in Phase 7 |
+| uvicorn access log turned off everywhere (it printed single-use WebSocket tickets) | ✅ | Found while running Playwright |
+| Dependency audits: `pip-audit` (API and device agent) and `npm audit` | ✅ | No known vulnerabilities on 2026-12-19. Also added to CI |
+| Prometheus `/metrics` (off unless `NEXUS_METRICS_TOKEN`): per-route request counts and latency, workload from the database | ✅ | Route labels never contain IDs |
+| **Automations**: scheduled goals (interval, daily, weekdays; IANA time zones, daylight saving), run now, skip while the previous run is active or the emergency stop is on, permissions re-checked at every run, creator-only edits | ✅ | 8 tests. Browser pane: create, run now, run history, delete |
+| **Semantic memory search**: OpenAI-compatible embeddings, passages for documents, background embedding, hybrid ranking (reciprocal rank fusion), keyword fallback that says so | 🟡 | 6 tests against a simulated embeddings service. **No real embeddings model was called.** Vectors are JSON compared in the API (no pgvector: the portable PostgreSQL has no extension, so it couldn't be tested) |
+| **OIDC single sign-on** (Authorization Code + PKCE, server-side ID token checks, subject linking, domain allowlist, optional auto-create) | 🟡 | 14 tests against a simulated provider with real RSA keys, including tampered state, nonce, audience, expiry, key, `HS256`, and a reused code. **Never run against a real identity provider** |
+| **Playwright end-to-end** (Chromium): first-run setup → goal → plan review → approval → exactly one email → verified → audit log → sign-out | ✅ | 4 tests, passing on SQLite with the embedded worker and on PostgreSQL + Redis with a separate worker. The model and mail server are test doubles |
+| Production-mode start on PostgreSQL + Redis: `/health/ready` reports the database and Redis as ok, metrics need the token, security headers present | ✅ | Manual check on port 8300 |
+| CI: SQLite job, PostgreSQL + Redis job, dependency audit, web lint/typecheck/test/build, Playwright | 🟡 | Written, **not run yet** (no GitHub remote) |
+| Docker images and Compose | 🟡 | Unchanged apart from `--no-access-log`; **still never built here** |
+| Business Operations page | ⛔ | Not built: it needs a definition of the business data it should show. The navigation still marks it as not implemented |
+
+### Test results (2026-12-19)
+
+- Backend `pytest` on SQLite: **260 passed, 2 skipped** (the PostgreSQL-only trigger test and the Redis-only
+  test)
+- Backend `pytest` on PostgreSQL 18.4 + Redis 8.12: **262 passed**
+  - unit: 78
+  - integration: 92 (new: 8 automation, 6 semantic search, 2 chat-socket)
+  - security: 78 (new: 14 OIDC, 4 hardening, 1 PostgreSQL trigger)
+  - device agent: 14
+- Frontend: `vitest` **23 passed** (new: client never resends a rejected password, schedule form); `eslint`
+  and `tsc` clean; `next build` succeeded
+- Playwright: **4 passed** on SQLite, and 4 passed on PostgreSQL + Redis with a separate worker process
+- Migrations 0006 (automations) and 0007 (semantic search) applied to SQLite, to PostgreSQL through the test
+  template, and to the dev database
+
+### Known limitations (Phase 8)
+
+- **Never run here:**
+  - the live Claude API
+  - real email, search, GitHub and Slack services
+  - a real embeddings model
+  - a real identity provider
+  - Docker
+  - GitHub Actions
+  - a real microphone
+  Each is covered by tests with simulated services, or by a manual-check note.
+- Semantic search compares vectors inside the API, so it is best for thousands of items, not millions.
+  pgvector would be the next step and needs the extension on the server.
+- Request metrics are counted per API process. Scrape every replica.
+- Automations don't replay runs missed during downtime, by design. There is no cron syntax: interval,
+  daily or weekdays only.
+- OIDC: no front-channel or back-channel logout. Signing out of NEXUS doesn't sign you out of the provider.
+- Business Operations is still not built.
 
 ## Phase 7 — Integrations
 
@@ -295,7 +371,7 @@ was a local SMTP sink. All three were throwaway scripts outside the repository, 
 | Cancellation (cascades to dependent tasks) · goal pause/resume/cancel · task retry | ✅ | |
 | Parallel execution of independent steps, dependency gating | ✅ | |
 | Final report with honest success-criteria check | ✅ | Since Phase 3 the auditor's check decides whether a goal is **verified** |
-| Worker: embedded (dev) or `python -m nexus.worker` | ✅ embedded · 🟡 standalone | Standalone process not yet run under Docker |
+| Worker: embedded (dev) or `python -m nexus.worker` | ✅ | Standalone process verified in Phase 8 (Playwright on PostgreSQL + Redis); not yet run under Docker |
 | Persistent conversations (private to their owner) | ✅ | |
 | WebSockets: `/ws/chat` (streaming, Stop) and `/ws/events` (task + agent status) | ✅ | Single-use 60-second tickets, Origin check, session-revocation check. Work through the Next.js proxy (verified in the browser) |
 | Agent status, stats, executions, settings API; agent map API from live task data | ✅ | The interactive map **visualization** is Phase 4 |
@@ -333,20 +409,19 @@ was a local SMTP sink. All three were throwaway scripts outside the repository, 
 |---|---|---|
 | Config, JSON logging with redaction, error envelope | ✅ | Production refuses unsafe settings |
 | Database models (all required entities) + Alembic migrations (0001–0003) | ✅ | Tests run on the migrations; a test checks they match the models |
-| Append-only audit log and task events | ✅ ORM guard · 🟡 PostgreSQL trigger | Trigger not yet run against a real PostgreSQL |
-| Bootstrap, login, refresh rotation, logout, sessions, CSRF, rate limiting | ✅ | Redis-backed rate limiting not yet tested against a live Redis |
+| Append-only audit log and task events | ✅ | ORM guard; PostgreSQL trigger verified on PostgreSQL 18 in Phase 8 |
+| Bootstrap, login, refresh rotation, logout, sessions, CSRF, rate limiting | ✅ | Redis-backed rate limiting verified against Redis 8 in Phase 8 |
 | RBAC (owner, operator, member; 27 permissions incl. 4 tool permissions + kill switch), tenant isolation | ✅ | |
 | Health checks (database, Redis, LLM) | ✅ | |
 | Web: login/bootstrap, app layout, Overview, Activity Logs, Settings | ✅ | |
 | Dockerfiles + Compose (postgres, redis, api, worker, web), CI workflow | 🟡 | Written but **not run**: Docker isn't installed on this machine. CI not yet run on GitHub |
 
-Still open from Phase 1: sign-in is email and password only (OIDC is planned), and there's no API for
-custom roles yet.
+Still open from Phase 1: there is no API for custom roles yet (OIDC sign-in was added in Phase 8).
 
-## Upcoming phases
+## Phase overview
 
 | Phase | Scope | Status |
 |---|---|---|
 | 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ✅ (see above) |
 | 7 — Integrations | Connector framework, encrypted credentials, setup/permission screens, SMTP, web search, GitHub, Slack | ✅ (see above) |
-| 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring; Business Operations and Automations pages; OAuth connectors | ⛔ |
+| 8 — Production | PostgreSQL/Redis verification, Playwright E2E, CI, security hardening, monitoring, Automations, semantic search, OIDC | ✅ (see above; Business Operations, pgvector and OAuth connectors remain) |

@@ -109,6 +109,7 @@ class GoalOut(BaseModel):
     clarifications: list[dict[str, Any]]
     final_report: dict[str, Any] | None
     conversation_id: uuid.UUID | None
+    automation_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
     progress: dict[str, Any] = Field(default_factory=dict)

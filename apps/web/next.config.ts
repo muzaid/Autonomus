@@ -6,6 +6,8 @@ const apiUrl = process.env.NEXUS_API_URL ?? "http://localhost:8000";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // End-to-end tests build into their own folder (pointed at their own API) next to a running dev server.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

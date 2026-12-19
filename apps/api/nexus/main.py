@@ -7,16 +7,18 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from nexus import __version__
 from nexus.api.routes import (
-    agents, approvals, audit, auth, conversations, goals, health, integrations, knowledge, nodes, tasks, users,
-    voice, ws,
+    agents, approvals, audit, auth, automations, conversations, goals, health, integrations, knowledge, nodes,
+    tasks, users, voice, ws,
 )
 from nexus.core.config import get_settings
-from nexus.core.errors import install_error_handlers
+from nexus.core import metrics
+from nexus.core.errors import NotFound, Unauthorized, install_error_handlers
+from nexus.core.security import constant_time_equals
 from nexus.core.logging import configure_logging, request_id_var
 from nexus.db.session import SessionLocal
 from sqlalchemy import select
@@ -91,6 +93,8 @@ def create_app() -> FastAPI:
             response = await call_next(request)
         finally:
             request_id_var.reset(token)
+        metrics.observe(request.method, metrics.route_label(request.scope), response.status_code,
+                        time.perf_counter() - start)
         response.headers["X-Request-ID"] = rid
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -123,8 +127,19 @@ def create_app() -> FastAPI:
     v1.include_router(voice.router)
     v1.include_router(nodes.router)
     v1.include_router(integrations.router)
+    v1.include_router(automations.router)
     v1.include_router(ws.router)
     app.include_router(v1)
+
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus_metrics(request: Request) -> Response:
+        token = get_settings().metrics_token
+        if not token:
+            raise NotFound("Not Found")  # metrics are off unless NEXUS_METRICS_TOKEN is set
+        sent = request.headers.get("authorization", "")
+        if not (sent.lower().startswith("bearer ") and constant_time_equals(sent[7:].strip(), token)):
+            raise Unauthorized("Metrics need the configured bearer token")
+        return Response(metrics.render(), media_type="text/plain; version=0.0.4")
     return app
 
 

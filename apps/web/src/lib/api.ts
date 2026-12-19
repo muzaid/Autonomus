@@ -82,7 +82,10 @@ async function tryRefresh(): Promise<boolean> {
 
 export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   let res = await raw(path, init);
-  if (res.status === 401 && retry && !path.startsWith("/api/v1/auth/")) {
+  // A rejected re-entered password (code reauth_failed) is not an expired session: never refresh and
+  // resend it, which would repeat the failed attempt.
+  if (res.status === 401 && retry && !path.startsWith("/api/v1/auth/")
+      && (await res.clone().json().catch(() => null))?.error?.code !== "reauth_failed") {
     if (await tryRefresh()) res = await raw(path, init);
   }
   if (res.status === 204) return undefined as T;
@@ -104,6 +107,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 
 export const nexus = {
   authStatus: () => api<{ initialised: boolean; bootstrap_token_required: boolean }>("/api/v1/auth/status"),
+  authProviders: () => api<{ password: boolean; oidc: { enabled: boolean; name: string } }>("/api/v1/auth/providers"),
   login: (email: string, password: string) =>
     api<{ user: Me }>("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   bootstrap: (b: {
@@ -399,6 +403,14 @@ export type KnowledgeDoc = {
   created_by_agent: string | null;
   text_content?: string | null;
 };
+export type SearchMode = "auto" | "keyword" | "semantic";
+export type SearchResponse = {
+  query: string;
+  mode: "keyword" | "semantic" | "hybrid";
+  note: string | null;
+  semantic_available: boolean;
+  results: SearchHit[];
+};
 export type SearchHit = { type: "memory" | "document"; id: string; title: string; snippet: string; score: number; meta: Record<string, unknown> };
 export type Source = {
   id: string;
@@ -439,7 +451,8 @@ export const knowledge = {
   addDocument: (b: { title: string; content: string; mime_type: string }) =>
     api<KnowledgeDoc>("/api/v1/knowledge/documents", json("POST", b)),
   deleteDocument: (id: string) => api<void>(`/api/v1/knowledge/documents/${id}`, json("DELETE")),
-  search: (q: string) => api<{ query: string; results: SearchHit[] }>(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}`),
+  search: (q: string, mode: SearchMode = "auto") =>
+    api<SearchResponse>(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}&mode=${mode}`),
   sources: () => api<{ sources: Source[] }>("/api/v1/research/sources"),
 };
 
@@ -601,4 +614,60 @@ export const integrationsApi = {
   enable: (key: string, password: string) =>
     api<IntegrationState>(`/api/v1/integrations/${key}/enable`, json("POST", { password })),
   disconnect: (key: string) => api<void>(`/api/v1/integrations/${key}`, { method: "DELETE" }),
+};
+
+// ---------------------------------------------------------------- automations (Phase 8)
+
+export type AutomationSchedule =
+  | { kind: "interval"; every_minutes: number }
+  | { kind: "daily"; time: string; timezone: string }
+  | { kind: "weekly"; days: number[]; time: string; timezone: string };
+export type AutomationRun = {
+  id: string;
+  trigger: "schedule" | "manual";
+  status: "started" | "skipped" | "failed";
+  detail: string | null;
+  goal_id: string | null;
+  scheduled_for: string | null;
+  created_at: string;
+};
+export type Automation = {
+  id: string;
+  name: string;
+  objective: string;
+  success_criteria: string[];
+  constraints: string[];
+  require_plan_review: boolean;
+  schedule: AutomationSchedule;
+  schedule_text: string;
+  enabled: boolean;
+  paused_reason: string | null;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  run_count: number;
+  owner: { id: string; display_name: string | null };
+  can_edit: boolean;
+  can_pause: boolean;
+  runs?: AutomationRun[];
+};
+export type AutomationInput = {
+  name: string;
+  objective: string;
+  success_criteria: string[];
+  constraints: string[];
+  require_plan_review: boolean;
+  schedule: AutomationSchedule;
+};
+
+export const automationsApi = {
+  list: () => api<Automation[]>("/api/v1/automations"),
+  get: (id: string) => api<Automation>(`/api/v1/automations/${id}`),
+  create: (b: AutomationInput) => api<Automation>("/api/v1/automations", json("POST", b)),
+  update: (id: string, b: Partial<AutomationInput>) => api<Automation>(`/api/v1/automations/${id}`, json("PATCH", b)),
+  pause: (id: string, reason?: string) => api<Automation>(`/api/v1/automations/${id}/pause`, json("POST", { reason })),
+  resume: (id: string) => api<Automation>(`/api/v1/automations/${id}/resume`, json("POST", {})),
+  run: (id: string) =>
+    api<{ run: { id: string; status: string; detail: string | null; goal_id: string | null }; automation: Automation }>(
+      `/api/v1/automations/${id}/run`, json("POST", {})),
+  remove: (id: string) => api<void>(`/api/v1/automations/${id}`, { method: "DELETE" }),
 };

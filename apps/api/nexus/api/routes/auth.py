@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 
 from nexus.api.deps import ACCESS_COOKIE, DB, REFRESH_COOKIE, CurrentPrincipal, check_csrf, client_ip
@@ -108,3 +109,66 @@ def logout(request: Request, response: Response, principal: CurrentPrincipal, db
 @router.get("/me", response_model=MeOut)
 def me(principal: CurrentPrincipal, db: DB) -> MeOut:
     return me_out(db.get(User, principal.user_id))
+
+
+# ----------------------------------------------------------------- single sign-on (OIDC)
+
+OIDC_COOKIE = "nexus_oidc"
+OIDC_COOKIE_PATH = "/api/v1/auth/oidc"
+
+
+@router.get("/providers", summary="Which sign-in methods this server offers")
+def providers() -> dict:
+    from nexus.services import oidc
+
+    s = get_settings()
+    return {"password": True, "oidc": {"enabled": oidc.enabled(), "name": s.oidc_provider_name}}
+
+
+def _login_redirect(code: str) -> RedirectResponse:
+    r = RedirectResponse(f"/login?sso_error={code}", status_code=303)
+    r.delete_cookie(OIDC_COOKIE, path=OIDC_COOKIE_PATH)
+    return r
+
+
+@router.get("/oidc/login", summary="Start single sign-on (redirects to the identity provider)")
+def oidc_login(request: Request) -> RedirectResponse:
+    from nexus.services import oidc
+
+    if not oidc.enabled():
+        return _login_redirect("not_configured")
+    _limit(request, "oidc")
+    try:
+        url, state_cookie = oidc.start()
+    except oidc.OIDCError as exc:
+        audit.record_independent(action="auth.oidc", outcome="failure", actor_type="anonymous", ip=client_ip(request),
+                                 details={"code": exc.code, "detail": exc.detail[:300]})
+        return _login_redirect(exc.code)
+    r = RedirectResponse(url, status_code=303)
+    # Lax, not Strict: the browser must send it on the provider's top-level redirect back to us.
+    r.set_cookie(OIDC_COOKIE, state_cookie, httponly=True, secure=get_settings().cookie_secure, samesite="lax",
+                 max_age=600, path=OIDC_COOKIE_PATH)
+    return r
+
+
+@router.get("/oidc/callback", summary="Identity provider redirects back here")
+def oidc_callback(request: Request, db: DB, code: str | None = None, state: str | None = None,
+                  error: str | None = None) -> RedirectResponse:
+    from nexus.services import oidc
+
+    if not oidc.enabled():
+        return _login_redirect("not_configured")
+    _limit(request, "oidc")
+    try:
+        issued = oidc.finish(db, code=code, state=state, cookie=request.cookies.get(OIDC_COOKIE), error=error,
+                             ip=client_ip(request), user_agent=request.headers.get("user-agent"))
+    except oidc.OIDCError as exc:
+        db.rollback()
+        audit.record_independent(action="auth.login", outcome="failure", actor_type="anonymous", ip=client_ip(request),
+                                 details={"method": "oidc", "code": exc.code, "detail": exc.detail[:300]})
+        return _login_redirect(exc.code)
+    path = get_settings().oidc_post_login_path
+    r = RedirectResponse(path if path.startswith("/") and not path.startswith("//") else "/app", status_code=303)
+    _set_cookies(r, issued.access_token, issued.refresh_token)
+    r.delete_cookie(OIDC_COOKIE, path=OIDC_COOKIE_PATH)
+    return r

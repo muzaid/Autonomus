@@ -10,13 +10,24 @@ from nexus.models.platform import (
     Integration,
     IntegrationSecret,
     JobLease,
+    KnowledgeChunk,
     KnowledgeDocument,
     LocalNode,
     NodeRequestNonce,
     Memory,
     VoiceSession,
 )
-from nexus.models.work import Conversation, Goal, Message, Project, Task, TaskDependency, TaskEvent
+from nexus.models.work import (
+    Automation,
+    AutomationRun,
+    Conversation,
+    Goal,
+    Message,
+    Project,
+    Task,
+    TaskDependency,
+    TaskEvent,
+)
 
 IMMUTABLE_MODELS = (AuditLog, TaskEvent)
 
@@ -37,6 +48,8 @@ __all__ = [
     "AgentExecution",
     "Approval",
     "AuditLog",
+    "Automation",
+    "AutomationRun",
     "AuthSession",
     "Conversation",
     "Goal",
@@ -44,6 +57,7 @@ __all__ = [
     "Integration",
     "IntegrationSecret",
     "JobLease",
+    "KnowledgeChunk",
     "KnowledgeDocument",
     "LocalNode",
     "NodeRequestNonce",

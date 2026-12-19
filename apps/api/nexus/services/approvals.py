@@ -85,7 +85,7 @@ def approve(db: Session, p: Principal, ap: Approval, *, payload_hash: str, note:
             audit.record_independent(action="approval.step_up", outcome="failure", actor_type="user",
                                      actor_id=p.user_id, workspace_id=p.workspace_id, resource_type="approval",
                                      resource_id=ap.id, ip=ip)
-            raise Unauthorized("Re-enter your password to approve this high-impact action")
+            raise Unauthorized("Re-enter your password to approve this high-impact action", code="reauth_failed")
     ap.status, ap.approver_id, ap.decided_at, ap.decision_note = "approved", p.user_id, utcnow(), (note or None)
     _requeue(db, ap, str(p.user_id), "approved")
     audit.record(db, action="approval.approved", outcome="success", actor_type="user", actor_id=p.user_id,

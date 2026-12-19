@@ -43,6 +43,43 @@ class Goal(UUIDPk, Timestamps, Base):
     final_report: Mapped[dict | None] = mapped_column(JSONType)
     due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
+    automation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("automations.id", ondelete="SET NULL"),
+                                                            index=True)
+
+
+class Automation(UUIDPk, Timestamps, Base):
+    """A goal template run on a schedule. Each run creates an ordinary goal owned by `owner_id`, with
+    that user's permissions checked again at run time."""
+
+    __tablename__ = "automations"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    objective: Mapped[str] = mapped_column(Text)
+    success_criteria: Mapped[list] = mapped_column(JSONType, default=list)
+    constraints: Mapped[list] = mapped_column(JSONType, default=list)
+    require_plan_review: Mapped[bool] = mapped_column(Boolean, default=True)
+    schedule: Mapped[dict] = mapped_column(JSONType, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    paused_reason: Mapped[str | None] = mapped_column(String(500))
+    next_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    run_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AutomationRun(UUIDPk, Base):
+    """One scheduled or manual firing: created a goal, was skipped, or failed (with the reason)."""
+
+    __tablename__ = "automation_runs"
+    __table_args__ = (Index("ix_automation_runs_automation_created", "automation_id", "created_at"),)
+    automation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("automations.id", ondelete="CASCADE"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    goal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("goals.id", ondelete="SET NULL"))
+    trigger: Mapped[str] = mapped_column(String(20))  # schedule | manual
+    status: Mapped[str] = mapped_column(String(20))  # started | skipped | failed
+    detail: Mapped[str | None] = mapped_column(String(500))
+    scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Project(UUIDPk, Timestamps, Base):

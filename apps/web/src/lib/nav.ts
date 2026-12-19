@@ -13,7 +13,7 @@ export const NAV: NavItem[] = [
   { slug: "business", label: "Business Operations", href: "/app/business", phase: 8, summary: "KPIs, pipeline and reports" },
   { slug: "research", label: "Research", href: "/app/research", summary: "Source-backed research reports" },
   { slug: "knowledge", label: "Knowledge Base", href: "/app/knowledge", summary: "Documents and memory" },
-  { slug: "automations", label: "Automations", href: "/app/automations", phase: 8, summary: "Recurring and scheduled workflows" },
+  { slug: "automations", label: "Automations", href: "/app/automations", summary: "Goals that run on a schedule" },
   { slug: "integrations", label: "Integrations", href: "/app/integrations", summary: "Connectors, permissions and health" },
   { slug: "nodes", label: "Local Nodes", href: "/app/nodes", summary: "Paired devices, granted folders and leased jobs" },
   { slug: "approvals", label: "Approval Center", href: "/app/approvals", summary: "Review sensitive actions" },

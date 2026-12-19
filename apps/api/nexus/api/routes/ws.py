@@ -18,12 +18,13 @@ from typing import Any
 
 import anyio
 import jwt
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
 from nexus.ai.providers import LLMError, LLMResult
-from nexus.api.deps import CurrentPrincipal
+from nexus.api.deps import CurrentPrincipal, limit
 from nexus.core.config import get_settings
+from nexus.core.ratelimit import get_rate_limiter
 from nexus.core.errors import AppError
 from nexus.db.base import utcnow
 from nexus.db.session import SessionLocal
@@ -42,7 +43,7 @@ _used: dict[str, float] = {}
 _used_lock = threading.Lock()
 
 
-@router.post("/ticket", summary="Issue a single-use WebSocket ticket")
+@router.post("/ticket", summary="Issue a single-use WebSocket ticket", dependencies=[Depends(limit("ws_ticket", 60))])
 def issue_ticket(p: CurrentPrincipal) -> dict[str, Any]:
     s = get_settings()
     now = utcnow()
@@ -205,6 +206,9 @@ async def chat_socket(ws: WebSocket) -> None:
                 if not content or len(content) > 20000:
                     raise ValueError("content must be 1-20000 characters")
                 voice = data.get("voice") if isinstance(data.get("voice"), dict) else None
+                # Same per-user budget as the REST chat endpoint: every turn can call the model.
+                get_rate_limiter().hit(f"user:chat:{p.user_id}", limit=max(1, int(30 * get_settings().user_rate_limit_scale)),
+                                       window_seconds=60)
                 ack, gated = await anyio.to_thread.run_sync(_prepare, p, cid, content, voice)
             except (ValueError, AppError) as exc:
                 await ws.send_json({"type": "error", "code": getattr(exc, "code", "bad_request"), "message": getattr(exc, "message", str(exc))})
