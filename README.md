@@ -3,12 +3,12 @@
 An autonomous AI assistant and business operating system: multi-agent orchestration, durable tasks,
 human approval for sensitive actions, memory, voice and a cloud + local hybrid runtime.
 
-> **Status:** Phases 1–5 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
+> **Status:** Phases 1–6 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
 > the orchestrator, 8 specialist agents and an auditor, the durable task engine, and streaming chat. It
 > also covers goals with a live timeline, a tool registry with a deterministic policy gate, human
 > approvals tied to the exact action, a live interactive agent map, memory and knowledge, research
-> views, and a voice assistant with safety checks. Local nodes and integration setup screens are **not
-> built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
+> views, a voice assistant with safety checks, and paired local nodes that run signed, leased jobs in
+> sandboxed folders. Integration setup screens are **not built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
 
 ## Repository layout
 
@@ -23,11 +23,14 @@ apps/
     nexus/agents/     agent registry (8 agents) and orchestrator planning/synthesis logic
     nexus/tasks/      durable task state machine (leases, retries) and the executor (agent tool loop)
     nexus/tools/      tool registry, tools, policy engine and the gateway every tool call goes through
+    nexus/nodes/      local-node pairing, signed job leases, results, revocation and expiry
     nexus/worker.py   task worker (embedded in the API for dev, separate process in production)
     nexus/api/        FastAPI routes, WebSockets and dependencies (auth, permission checks)
     migrations/       Alembic migrations (the only way the schema is created)
     tests/            unit / integration / security tests
   web/            Next.js 16 (App Router) + TypeScript + Tailwind v4 frontend
+  local-node/     device agent (Python package `nexus_node`): outbound-only, verifies signed jobs,
+                  path sandbox, optional Docker code sandbox. See apps/local-node/README.md
 docker-compose.yml  postgres + redis + api + web
 .env.example        every configuration variable, documented
 ```
@@ -234,6 +237,54 @@ Open **Voice Assistant** (`/api/v1/voice/*`, with spoken turns going over `/api/
   worker), or deleted when the session ends. You can also delete a transcript at any time. Starting a new
   session ends any session you abandoned (a reload or closed tab) and applies its retention rule.
 
+## Local nodes
+
+Open **Local Nodes** (`/api/v1/local-nodes/*`). A node is a small agent on your own computer
+([apps/local-node](apps/local-node/README.md)). It lets agents use folders you choose:
+
+| Tool | Capability | Tier | What it does |
+|---|---|---|---|
+| `local_list_files` | `fs.list` | T0 | List a granted folder |
+| `local_read_file` | `fs.read` | T0 | Read a text file (up to 1 MB) |
+| `local_write_file` | `fs.write` | T1 | Create a **new** file in a writable folder; never overwrites |
+| `local_run_code` | `code.run` | T2 | Run Python in an offline Docker sandbox; every run needs approval |
+
+These tools are allowlisted for the Research and Data Analyst agents (list and read), the Operations
+agent (plus write) and the Developer agent (all four). As with every tool, the goal owner needs the
+matching permission: `tools:local_read`, `tools:local_write` or `tools:local_code`. Operators get read and
+write; only owners get code.
+
+- **Pairing:**
+  1. An admin creates a one-time code, valid for 15 minutes.
+  2. The device registers with the code and its new Ed25519 public key, and proves it holds the private
+     key.
+  3. The admin compares the device fingerprint, picks the capabilities and folders to grant (never more
+     than the device offers), and re-enters their password.
+  4. Until then the device gets no work.
+- **Device requests:** there are no bearer tokens. Each request is signed with the device key over the
+  method, path, timestamp, nonce and body hash. The server rejects clock skew over 2 minutes, reused
+  nonces, revoked or quarantined devices, and signatures from any other key.
+- **Jobs:**
+  1. The policy gate allows a call only if an active node grants that capability and folder. If none
+     does, the call is denied instead of waiting.
+  2. The gateway signs a job envelope with the server key: task, nonce, expiry, capability, folder grant,
+     limits and payload hash. The task waits in `awaiting_node`.
+  3. The node leases the job atomically and re-verifies everything on the device (see the node README).
+     It then runs the job inside the folder and returns a result with a signed completion receipt.
+  4. NEXUS accepts the result only from the leasing device, before the lease expires. The result is
+     checked against the tool's output schema and passed to the agent as untrusted data. The task then
+     resumes.
+- **Control:**
+  - **Pause:** no new jobs.
+  - **Quarantine:** cancels every lease and refuses the device; releasing it needs a password.
+  - **Revoke:** permanent.
+  - Narrowing a node's access cancels queued jobs it no longer allows. Widening it needs a password.
+  - The workspace kill switch revokes every lease. Cancelling a task revokes its lease.
+  - A lease that runs out, or a job nobody claims within 10 minutes, fails the call with a clear message
+    to the agent.
+- **Map:** nodes appear in the agent map with their status (online, offline, paused, quarantined), grants
+  and fingerprint, behind the Tool Gateway with a `leased_job` edge.
+
 ## Run with Docker Compose (PostgreSQL + Redis)
 
 ```powershell
@@ -259,6 +310,8 @@ cd apps/api; .\.venv\Scripts\python -m pytest
 ```powershell
 cd apps/web; npm run lint; npm test; npm run build
 ```
+
+The backend run also includes the device agent's tests in `apps/local-node/tests`.
 
 Backend tests run against the real Alembic migrations on a temporary SQLite database. One test also checks
 that the migrations match the models.
@@ -286,6 +339,11 @@ that the migrations match the models.
 - **Production guardrails:** `NEXUS_ENVIRONMENT=production` refuses to start without a strong JWT secret,
   a bootstrap token, secure cookies and PostgreSQL.
 - **Secrets:** nothing is hardcoded. Logs and validation errors never echo submitted values.
+- **Local nodes:** devices are trusted only after an admin confirms their key fingerprint and re-enters
+  their password. Nodes connect outbound only. Requests and results are Ed25519-signed and replay-checked
+  in both directions. Each node pins the server key, so a forged or edited job is refused on the device.
+  File access is confined to granted folders after symlinks and junctions are resolved. Writes never
+  overwrite. Code runs only in an offline, unprivileged container, and each run needs approval.
 - **Agents:** agent definitions and tool allowlists live in code, and the policy engine reads the code, not
   the database. The Security & Policy agent, the Orchestrator and the Auditor can't be given plan steps.
   Prompts mark user content, other agents' output and every tool result as untrusted data that can't close

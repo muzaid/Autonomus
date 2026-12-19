@@ -124,6 +124,24 @@ def _save_state(db: Session, task: Task, state: dict) -> None:
     task.state = json.loads(json.dumps(state))  # new object so the JSON column is marked dirty
 
 
+def _park(db: Session, task: Task, state: dict, messages: list[dict], outcome, worker_id: str) -> None:
+    """Save the transcript and park the task until a human decides or a local node reports back.
+
+    The job (if any) and the parked state are committed together at the end of run_task, so a node
+    can never deliver a result before the task is waiting for it.
+    """
+    _save_state(db, task, {**state, "messages": messages, "pending_execution_id": outcome.execution_id})
+    if not engine.holds_lease(db, task, worker_id):
+        raise Paused()
+    payload = {"tool": outcome.content.get("tool")}
+    if outcome.kind == "awaiting_approval":
+        payload["approval_id"] = outcome.content["approval_id"]
+    else:
+        payload.update(job_id=outcome.content.get("job_id"), node_id=outcome.content.get("node_id"))
+    engine.transition(db, task, outcome.kind, actor_type="agent", actor_id=task.agent_name, payload=payload)
+    raise Paused()
+
+
 def _run_tool_loop(db: Session, task: Task, agent: Agent | None, prompt: str, schema: dict, usage: _Usage,
                    worker_id: str) -> dict[str, Any]:
     state = dict(task.state or {})
@@ -131,6 +149,8 @@ def _run_tool_loop(db: Session, task: Task, agent: Agent | None, prompt: str, sc
     pending = state.get("pending_execution_id")
     if pending:
         outcome = gateway.resume(db, task, pending)
+        if outcome.kind in ("awaiting_approval", "awaiting_node"):  # approved call now runs on a local node
+            _park(db, task, state, messages, outcome, worker_id)
         messages.append({"role": "user", "content": orch.untrusted(f"tool_result:{outcome.content.get('tool')}", outcome.for_agent())})
         state["pending_execution_id"] = None
     max_rounds = get_settings().max_tool_calls_per_task + 2
@@ -149,13 +169,8 @@ def _run_tool_loop(db: Session, task: Task, agent: Agent | None, prompt: str, sc
         except json.JSONDecodeError:
             args = None
         outcome = gateway.request(db, task, tool_name=data["tool"], args=args, reason=data.get("reason", ""))
-        if outcome.kind == "awaiting_approval":
-            _save_state(db, task, {**state, "messages": messages, "pending_execution_id": outcome.execution_id})
-            if not engine.holds_lease(db, task, worker_id):
-                raise Paused()
-            engine.transition(db, task, "awaiting_approval", actor_type="agent", actor_id=task.agent_name,
-                              payload={"approval_id": outcome.content["approval_id"], "tool": data["tool"]})
-            raise Paused()
+        if outcome.kind in ("awaiting_approval", "awaiting_node"):
+            _park(db, task, state, messages, outcome, worker_id)
         messages.append({"role": "user", "content": orch.untrusted(f"tool_result:{data['tool']}", outcome.for_agent())})
     raise LLMOutputInvalid("Agent did not finish within the round limit")
 
@@ -199,7 +214,7 @@ def run_task(db: Session, task: Task, *, worker_id: str) -> None:
                 engine.complete(db, task, output, worker_id=worker_id)
         outcome = "succeeded"
     except Paused:
-        outcome, output = "awaiting_approval", {}
+        outcome, output = "waiting", {}
     except ProviderNotConfigured as exc:
         engine.fail(db, task, str(exc), retryable=False, worker_id=worker_id)
         outcome, output = "failed", {"error": str(exc)}

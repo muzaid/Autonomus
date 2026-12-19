@@ -10,3 +10,4 @@ bcrypt==5.1.0
 redis==8.2.1
 anthropic==2.23.0
 httpx==0.29.0
+cryptography==51.0.1

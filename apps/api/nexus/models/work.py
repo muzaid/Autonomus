@@ -16,6 +16,7 @@ TASK_STATUSES = (
     "planned",
     "running",
     "awaiting_approval",
+    "awaiting_node",
     "blocked",
     "retrying",
     "completed",

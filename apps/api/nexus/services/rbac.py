@@ -39,6 +39,9 @@ PERMISSIONS: dict[str, str] = {
     "tools:drafts": "Let agents save drafts to the workspace",
     "tools:send_external": "Let agents send external messages (always needs approval)",
     "tools:destructive": "Let agents delete records (needs approval and re-authentication)",
+    "tools:local_read": "Let agents list and read files in folders granted to a local node",
+    "tools:local_write": "Let agents create new files in writable folders granted to a local node",
+    "tools:local_code": "Let agents run code in a local node's offline sandbox (always needs approval)",
     "system:kill_switch": "Pause all agent activity in the workspace",
 }
 
@@ -60,7 +63,7 @@ _MEMBER = {
     "tools:drafts",
 }
 _OPERATOR = _MEMBER | {"tasks:write", "approvals:decide", "users:read", "audit:read", "tools:send_external",
-                       "system:kill_switch"}
+                       "system:kill_switch", "tools:local_read", "tools:local_write"}
 
 SYSTEM_ROLES: dict[str, tuple[str, set[str]]] = {
     "owner": ("Owner / super admin: full workspace control", _ALL),

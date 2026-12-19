@@ -28,7 +28,7 @@ from nexus.tools.registry import get_tool
 
 log = logging.getLogger("nexus.tools")
 
-OutcomeKind = Literal["result", "denied", "awaiting_approval", "rejected", "expired", "error"]
+OutcomeKind = Literal["result", "denied", "awaiting_approval", "awaiting_node", "rejected", "expired", "error"]
 
 
 @dataclass
@@ -80,6 +80,8 @@ def _run(db: Session, ex: ToolExecution, task: Task, owner_id) -> ToolOutcome:
     if prior is not None:
         ex.status, ex.result, ex.finished_at = "succeeded", prior.result, utcnow()
         return ToolOutcome("result", str(ex.id), {"tool": ex.tool_name, "result": prior.result, "deduplicated": True})
+    if spec.node_capability:
+        return _dispatch_to_node(db, ex, task)
     ex.status = "running"
     if spec.risk_tier in ("T2", "T3"):
         # Persist "running" before an external side effect: if the process dies mid-call, the call is
@@ -113,6 +115,20 @@ def _run(db: Session, ex: ToolExecution, task: Task, owner_id) -> ToolOutcome:
         payload=ex.args, details={"tool": ex.tool_name, "tier": spec.risk_tier, "error": ex.error},
     )
     return outcome
+
+
+def _dispatch_to_node(db: Session, ex: ToolExecution, task: Task) -> ToolOutcome:
+    """Local-node tools: sign a leased job for an eligible device; the task waits for its receipt."""
+    from nexus.nodes import service as nodes
+
+    try:
+        job = nodes.dispatch(db, ex, task)
+    except nodes.NoEligibleNode as exc:
+        ex.status, ex.error, ex.finished_at = "failed", str(exc), utcnow()
+        return ToolOutcome("error", str(ex.id), {"tool": ex.tool_name, "error": ex.error})
+    ex.status = "dispatched"
+    return ToolOutcome("awaiting_node", str(ex.id), {"tool": ex.tool_name, "job_id": str(job.id),
+                                                     "node_id": str(job.node_id)})
 
 
 def request(db: Session, task: Task, *, tool_name: str, args: Any, reason: str) -> ToolOutcome:
@@ -175,8 +191,15 @@ def resume(db: Session, task: Task, execution_id: str) -> ToolOutcome:
     import uuid
 
     ex = db.get(ToolExecution, uuid.UUID(execution_id))
-    ap = db.scalar(select(Approval).where(Approval.tool_execution_id == ex.id)) if ex else None
-    if ex is None or ap is None or ex.task_id != task.id:
+    if ex is None or ex.task_id != task.id:
+        return ToolOutcome("error", execution_id, {"error": "Pending tool call not found"})
+    if ex.status == "dispatched":  # a local node still holds the job
+        return ToolOutcome("awaiting_node", str(ex.id), {"tool": ex.tool_name})
+    ap = db.scalar(select(Approval).where(Approval.tool_execution_id == ex.id))
+    if ex.status in ("succeeded", "failed", "denied") and ap is None:
+        return ToolOutcome("result" if ex.status == "succeeded" else "error", str(ex.id),
+                           {"tool": ex.tool_name, "result": ex.result, "error": ex.error})
+    if ap is None:
         return ToolOutcome("error", execution_id, {"error": "Pending tool call not found"})
     if ex.status == "running":
         ex.status, ex.error, ex.finished_at = "failed", "Outcome unknown: the worker stopped mid-call; not retried", utcnow()

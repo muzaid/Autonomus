@@ -1,0 +1,16 @@
+[project]
+name = "nexus-node"
+version = "0.6.0"
+description = "NEXUS local node agent: outbound-only, signed leased jobs, sandboxed folders"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28", "cryptography>=44"]
+
+[project.scripts]
+nexus-node = "nexus_node.__main__:main"
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nexus_node"]

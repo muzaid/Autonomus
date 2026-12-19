@@ -11,7 +11,9 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from nexus import __version__
-from nexus.api.routes import agents, approvals, audit, auth, conversations, goals, health, knowledge, tasks, users, voice, ws
+from nexus.api.routes import (
+    agents, approvals, audit, auth, conversations, goals, health, knowledge, nodes, tasks, users, voice, ws,
+)
 from nexus.core.config import get_settings
 from nexus.core.errors import install_error_handlers
 from nexus.core.logging import configure_logging, request_id_var
@@ -118,6 +120,7 @@ def create_app() -> FastAPI:
     v1.include_router(approvals.router)
     v1.include_router(knowledge.router)
     v1.include_router(voice.router)
+    v1.include_router(nodes.router)
     v1.include_router(ws.router)
     app.include_router(v1)
     return app

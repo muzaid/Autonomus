@@ -130,6 +130,9 @@ def set_kill_switch(body: KillSwitchBody, request: Request, db: DB,
     ws = db.get(Workspace, p.workspace_id)
     if body.active:
         ws.paused_at, ws.paused_reason = ws.paused_at or utcnow(), body.reason or "Paused by an administrator"
+        from nexus.nodes.service import cancel_workspace_jobs
+
+        cancel_workspace_jobs(db, ws.id, "Kill switch activated: local node leases revoked")
     else:
         ws.paused_at, ws.paused_reason = None, None
     audit.record(db, action="system.kill_switch", outcome="success", actor_type="user", actor_id=p.user_id,

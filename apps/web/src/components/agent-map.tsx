@@ -109,11 +109,19 @@ function Inspector({ node, group, onClose }: { node: Placed | null; group: EdgeG
         <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5">
           <dt className="text-muted">Status</dt><dd><WorkStatus status={node.status} /></dd>
           <dt className="text-muted">Type</dt><dd>{node.type.replaceAll("_", " ")} · {node.placement}</dd>
-          {node.workload !== undefined && (<><dt className="text-muted">Workload</dt><dd>{node.workload} active tasks</dd></>)}
+          {node.workload !== undefined && (<><dt className="text-muted">Workload</dt><dd>{node.workload} {node.type === "local_node" ? "open jobs" : "active tasks"}</dd></>)}
           {node.current_task && (
             <>
               <dt className="text-muted">Current task</dt>
               <dd>{node.current_task.goal_id ? <Link className="text-primary hover:underline" href={`/app/projects/${node.current_task.goal_id}`}>{node.current_task.title}</Link> : node.current_task.title}</dd>
+            </>
+          )}
+          {node.type === "local_node" && (
+            <>
+              <dt className="text-muted">Granted</dt><dd className="font-mono text-xs">{node.capabilities?.join(", ") || "nothing"}</dd>
+              <dt className="text-muted">Folders</dt><dd className="font-mono text-xs">{node.roots?.join(", ") || "none"}</dd>
+              <dt className="text-muted">Fingerprint</dt><dd className="font-mono text-[11px] break-all">{node.fingerprint ?? "—"}</dd>
+              <dt className="text-muted">Manage</dt><dd><Link className="text-primary hover:underline" href="/app/nodes">Local Nodes</Link></dd>
             </>
           )}
           {node.tools && node.tools.length > 0 && (<><dt className="text-muted">Tools</dt><dd className="font-mono text-xs">{node.tools.join(", ")}</dd></>)}
@@ -214,7 +222,7 @@ export function AgentMapView() {
               ))}
             </defs>
             <rect x={10} y={595} width={MAP_W - 20} height={58} rx={10} fill="none" stroke="var(--border)" strokeDasharray="3 4" />
-            <text x={22} y={611} fontSize={10} fill="var(--muted)">LOCAL NODES {nodes.some((n) => n.type === "local_node") ? "" : "— none enrolled (Phase 6)"}</text>
+            <text x={22} y={611} fontSize={10} fill="var(--muted)">LOCAL NODES {nodes.some((n) => n.type === "local_node") ? "" : "— none paired (see Local Nodes)"}</text>
             {shown.map((g) => {
               const from = byId.get(g.source), to = byId.get(g.target);
               return from && to ? (

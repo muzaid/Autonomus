@@ -59,6 +59,9 @@ class Worker:
             from nexus.services.voice import purge_due_transcripts
 
             purge_due_transcripts(db)  # voice transcript retention
+            from nexus.nodes.service import expire_jobs
+
+            expire_jobs(db)  # unclaimed jobs and lapsed local-node leases
             db.commit()
         except Exception:
             db.rollback()

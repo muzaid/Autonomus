@@ -72,34 +72,69 @@ class Integration(UUIDPk, Timestamps, Base):
 
 
 class LocalNode(UUIDPk, Timestamps, Base):
+    """A paired device. Lifecycle: pairing -> pending (device registered) -> active (admin confirmed)
+    -> paused / quarantined / revoked. Only `active` nodes can claim jobs; `revoked` is permanent."""
+
     __tablename__ = "local_nodes"
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
+    # One-time pairing code (SHA-256 only); cleared once a device registers with it.
     enrollment_code_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     enrollment_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    device_public_key: Mapped[str | None] = mapped_column(Text)
-    credential_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    device_public_key: Mapped[str | None] = mapped_column(Text)  # base64 raw Ed25519
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    credential_hash: Mapped[str | None] = mapped_column(String(64), unique=True)  # unused: nodes sign requests
+    # What the device says it can do, and the folders it offers (unverified until an admin grants them).
+    reported_capabilities: Mapped[list] = mapped_column(JSONType, default=list)
+    reported_paths: Mapped[list] = mapped_column(JSONType, default=list)
+    # What an administrator granted: capability codes and [{"name", "path", "writable"}] roots.
     capabilities: Mapped[list] = mapped_column(JSONType, default=list)
     allowed_paths: Mapped[list] = mapped_column(JSONType, default=list)
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|active|revoked|quarantined
+    status: Mapped[str] = mapped_column(String(20), default="pairing", index=True)
+    status_reason: Mapped[str | None] = mapped_column(String(500))
     platform: Mapped[str | None] = mapped_column(String(100))
+    agent_version: Mapped[str | None] = mapped_column(String(40))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    registered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class JobLease(UUIDPk, Base):
+    """A signed unit of work for one node. queued -> leased -> succeeded | failed; or expired | cancelled."""
+
     __tablename__ = "job_leases"
+    __table_args__ = (Index("ix_job_leases_node_status", "node_id", "status"),)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     node_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("local_nodes.id", ondelete="CASCADE"), index=True)
     task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    tool_execution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tool_executions.id", ondelete="SET NULL"),
+                                                                 index=True)
     capability: Mapped[str] = mapped_column(String(60))
-    payload: Mapped[dict] = mapped_column(JSONType, default=dict)
+    payload: Mapped[dict] = mapped_column(JSONType, default=dict)  # the exact signed envelope
     signed_payload_hash: Mapped[str] = mapped_column(String(64))
     signature: Mapped[str] = mapped_column(String(200))
     nonce: Mapped[str] = mapped_column(String(64), unique=True)
-    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|leased|succeeded|failed|expired|cancelled
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     result: Mapped[dict | None] = mapped_column(JSONType)
+    error: Mapped[str | None] = mapped_column(Text)
+    receipt_signature: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())  # claim deadline (also signed)
+    leased_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class NodeRequestNonce(Base):
+    """Replay protection: every signed node request nonce is accepted once."""
+
+    __tablename__ = "node_request_nonces"
+    node_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("local_nodes.id", ondelete="CASCADE"), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class VoiceSession(UUIDPk, Timestamps, Base):

@@ -10,6 +10,15 @@ const TASK_STYLES: Record<string, string> = {
   busy: "bg-primary/15 text-primary",
   retrying: "bg-warning/15 text-warning",
   awaiting_approval: "bg-warning/15 text-warning",
+  awaiting_node: "bg-primary/15 text-primary",
+  dispatched: "bg-primary/15 text-primary",
+  leased: "bg-primary/15 text-primary",
+  online: "bg-success/15 text-success",
+  offline: "bg-slate-500/20 text-muted",
+  active: "bg-success/15 text-success",
+  pairing: "bg-slate-500/20 text-muted",
+  quarantined: "bg-danger/15 text-danger",
+  revoked: "bg-danger/15 text-danger",
   blocked: "bg-warning/15 text-warning",
   paused: "bg-warning/15 text-warning",
   completed: "bg-success/15 text-success",
@@ -31,7 +40,7 @@ const TASK_STYLES: Record<string, string> = {
 
 /** Status pill with text label (never colour alone). Animated dot only for live states. */
 export function WorkStatus({ status }: { status: string }) {
-  const live = status === "running" || status === "planning" || status === "busy";
+  const live = status === "running" || status === "planning" || status === "busy" || status === "leased";
   return (
     <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium", TASK_STYLES[status] ?? "bg-surface-2 text-muted")}>
       <span aria-hidden className={cx("h-1.5 w-1.5 rounded-full bg-current", live && "animate-pulse")} />

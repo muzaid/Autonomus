@@ -30,8 +30,10 @@ TRANSITIONS: dict[str, set[str]] = {
     "queued": {"planning", "running", "blocked", "cancelled"},
     "planning": {"planned", "failed", "blocked", "cancelled"},
     "planned": {"queued", "cancelled"},
-    "running": {"awaiting_approval", "blocked", "retrying", "completed", "failed", "cancelled", "queued"},
+    "running": {"awaiting_approval", "awaiting_node", "blocked", "retrying", "completed", "failed", "cancelled", "queued"},
     "awaiting_approval": {"queued", "running", "failed", "cancelled"},
+    # Parked while a local node runs a leased job; re-queued when the result (or expiry) arrives.
+    "awaiting_node": {"queued", "failed", "cancelled"},
     "blocked": {"queued", "cancelled"},
     "retrying": {"running", "cancelled", "queued"},
     "completed": {"verified", "failed"},
@@ -41,7 +43,7 @@ TRANSITIONS: dict[str, set[str]] = {
 }
 TERMINAL = {"verified", "cancelled"}
 DONE = {"completed", "verified"}
-ACTIVE = {"queued", "planning", "running", "awaiting_approval", "retrying"}
+ACTIVE = {"queued", "planning", "running", "awaiting_approval", "awaiting_node", "retrying"}
 
 
 class InvalidTransition(AppError):
@@ -98,9 +100,13 @@ def transition(
         task.finished_at = now
         task.lease_owner = None
         task.lease_expires_at = None
-    if to in {"queued", "retrying", "blocked", "awaiting_approval"}:
+    if to in {"queued", "retrying", "blocked", "awaiting_approval", "awaiting_node"}:
         task.lease_owner = None
         task.lease_expires_at = None
+    if to in {"cancelled", "failed"} and frm == "awaiting_node":
+        from nexus.nodes.service import cancel_task_jobs
+
+        cancel_task_jobs(db, task.id)  # revoke the lease a local node holds for this task
     record_event(
         db, task, "status_changed", actor_type=actor_type, actor_id=actor_id, payload=payload,
         from_status=frm, to_status=to,

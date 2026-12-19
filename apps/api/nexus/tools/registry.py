@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus.models import Tool
-from nexus.tools import email_tool, web, workspace_tools
+from nexus.tools import email_tool, local_tools, web, workspace_tools
 from nexus.tools.base import ToolSpec
 
 TOOLS: dict[str, ToolSpec] = {
@@ -48,6 +48,39 @@ TOOLS: dict[str, ToolSpec] = {
             risk_tier="T3", required_permissions=("tools:destructive",), handler=workspace_tools.delete_document,
             uses_db=True,
             consequence="Permanently delete document {document_id}. This cannot be undone.",
+        ),
+        # ---- local node tools (executed by a paired device, see nexus.nodes) ----
+        ToolSpec(
+            name="local_list_files",
+            description="List files in a folder that a paired local node has been granted. Read-only.",
+            input_model=local_tools.ListFilesInput, output_model=local_tools.ListFilesOutput, risk_tier="T0",
+            required_permissions=("tools:local_read",), handler=local_tools.runs_on_node, timeout_seconds=30,
+            node_capability="fs.list", node_root_access="read",
+            consequence="List '{path}' in the local folder '{root}'",
+        ),
+        ToolSpec(
+            name="local_read_file",
+            description="Read a text file from a folder granted to a paired local node. Read-only.",
+            input_model=local_tools.ReadFileInput, output_model=local_tools.ReadFileOutput, risk_tier="T0",
+            required_permissions=("tools:local_read",), handler=local_tools.runs_on_node, timeout_seconds=30,
+            node_capability="fs.read", node_root_access="read",
+            consequence="Read '{path}' from the local folder '{root}'",
+        ),
+        ToolSpec(
+            name="local_write_file",
+            description="Create a NEW file in a writable folder granted to a paired local node. Never overwrites.",
+            input_model=local_tools.WriteFileInput, output_model=local_tools.WriteFileOutput, risk_tier="T1",
+            required_permissions=("tools:local_write",), handler=local_tools.runs_on_node, timeout_seconds=30,
+            node_capability="fs.write", node_root_access="write", sensitive_fields=("content",),
+            consequence="Create the new file '{path}' in the local folder '{root}'",
+        ),
+        ToolSpec(
+            name="local_run_code",
+            description="Run a short Python program in a disposable, offline sandbox on a paired local node.",
+            input_model=local_tools.RunCodeInput, output_model=local_tools.RunCodeOutput, risk_tier="T2",
+            required_permissions=("tools:local_code",), handler=local_tools.runs_on_node, timeout_seconds=90,
+            node_capability="code.run",
+            consequence="Run a Python program in an offline sandbox on a local node (no network, no host files)",
         ),
     ]
 }

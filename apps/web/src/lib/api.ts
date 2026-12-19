@@ -355,6 +355,9 @@ export type MapNode = {
   tools?: string[];
   last_heartbeat_at?: string | null;
   stats?: Agent["stats"];
+  capabilities?: string[];
+  roots?: string[];
+  fingerprint?: string | null;
 };
 export type MapEdge = {
   source: string;
@@ -474,4 +477,64 @@ export const voiceApi = {
   sessions: () => api<Page<VoiceSession>>("/api/v1/voice/sessions"),
   session: (id: string) => api<VoiceSession & { messages: Message[] }>(`/api/v1/voice/sessions/${id}`),
   deleteTranscript: (id: string) => api<{ deleted: number }>(`/api/v1/voice/sessions/${id}/transcript`, { method: "DELETE" }),
+};
+
+// ---------------------------------------------------------------- Phase 6: local nodes
+
+export type NodeRoot = { name: string; path: string; writable: boolean };
+export type LocalNode = {
+  id: string;
+  name: string;
+  status: "pairing" | "pending" | "active" | "paused" | "quarantined" | "revoked" | string;
+  status_reason: string | null;
+  online: boolean;
+  fingerprint: string | null;
+  platform: string | null;
+  agent_version: string | null;
+  capabilities: string[];
+  allowed_paths: NodeRoot[];
+  reported_capabilities: string[];
+  reported_paths: NodeRoot[];
+  enrollment_expires_at: string | null;
+  registered_at: string | null;
+  approved_at: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  open_jobs: number;
+};
+export type NodeJob = {
+  id: string;
+  node_id: string;
+  task_id: string | null;
+  tool_execution_id: string | null;
+  tool: string | null;
+  capability: string;
+  args: Record<string, unknown>;
+  status: string;
+  error: string | null;
+  has_receipt: boolean;
+  created_at: string;
+  expires_at: string;
+  leased_at: string | null;
+  lease_expires_at: string | null;
+  finished_at: string | null;
+};
+export type NodeCatalog = {
+  capabilities: { code: string; description: string }[];
+  server_public_key: string;
+  server_fingerprint: string;
+};
+export type NodeGrant = { capabilities: string[]; roots: { name: string; writable: boolean }[]; password?: string };
+
+export const nodesApi = {
+  catalog: () => api<NodeCatalog>("/api/v1/local-nodes/capabilities"),
+  list: (includeRevoked = false) => api<LocalNode[]>(`/api/v1/local-nodes?include_revoked=${includeRevoked}`),
+  create: (name: string) =>
+    api<{ node: LocalNode; pairing_code: string; expires_at: string }>("/api/v1/local-nodes", json("POST", { name })),
+  approve: (id: string, b: NodeGrant & { fingerprint: string }) => api<LocalNode>(`/api/v1/local-nodes/${id}/approve`, json("POST", b)),
+  scope: (id: string, b: NodeGrant) => api<LocalNode>(`/api/v1/local-nodes/${id}/scope`, json("PUT", b)),
+  action: (id: string, action: "pause" | "resume" | "quarantine" | "revoke", b: { reason?: string; password?: string } = {}) =>
+    api<LocalNode>(`/api/v1/local-nodes/${id}/${action}`, json("POST", b)),
+  jobs: (nodeId?: string) => api<Page<NodeJob>>(`/api/v1/local-nodes/jobs?limit=50${nodeId ? `&node_id=${nodeId}` : ""}`),
 };

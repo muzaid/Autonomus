@@ -11,6 +11,7 @@ from nexus.models.platform import (
     JobLease,
     KnowledgeDocument,
     LocalNode,
+    NodeRequestNonce,
     Memory,
     VoiceSession,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "JobLease",
     "KnowledgeDocument",
     "LocalNode",
+    "NodeRequestNonce",
     "Memory",
     "Message",
     "Permission",

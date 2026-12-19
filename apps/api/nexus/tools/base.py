@@ -63,6 +63,9 @@ class ToolSpec:
     configured: Callable[[], bool] = lambda: True
     # Tools that use the request's DB session run on the worker thread (no thread hop).
     uses_db: bool = False
+    # Local-node tools: the capability a node must be granted, and the folder access the call needs.
+    node_capability: str | None = None
+    node_root_access: Literal["read", "write"] | None = None
 
     @property
     def requires_approval(self) -> bool:
@@ -92,4 +95,6 @@ class ToolSpec:
             "input_schema": self.input_model.model_json_schema(),
             "output_schema": self.output_model.model_json_schema(),
             "configured": self.configured(),
+            "runs_on": "local_node" if self.node_capability else "server",
+            "node_capability": self.node_capability,
         }

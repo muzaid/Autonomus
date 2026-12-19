@@ -130,7 +130,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "Cite only pages you actually fetched; mark anything else as unverified knowledge."
             ),
             capabilities=["research", "comparison", "summarisation"],
-            allowed_tools=["web_fetch", "search_knowledge", "save_draft"],
+            allowed_tools=["web_fetch", "search_knowledge", "save_draft", "local_list_files", "local_read_file"],
         ),
         AgentSpec(
             name="business",
@@ -154,7 +154,8 @@ AGENTS: dict[str, AgentSpec] = {
                 "identify bottlenecks and risks. You coordinate; you do not change policies or bypass approvals."
             ),
             capabilities=["scheduling", "project_management", "workflow_design"],
-            allowed_tools=["search_knowledge", "save_draft", "delete_document"],
+            allowed_tools=["search_knowledge", "save_draft", "delete_document", "local_list_files", "local_read_file",
+                           "local_write_file"],
         ),
         AgentSpec(
             name="developer",
@@ -167,7 +168,8 @@ AGENTS: dict[str, AgentSpec] = {
                 "should run and never claim tests passed."
             ),
             capabilities=["coding", "code_review", "debugging", "architecture"],
-            allowed_tools=["search_knowledge", "save_draft"],
+            allowed_tools=["search_knowledge", "save_draft", "local_list_files", "local_read_file", "local_write_file",
+                           "local_run_code"],
             placement="sandbox",
             effort="high",
         ),
@@ -194,7 +196,7 @@ AGENTS: dict[str, AgentSpec] = {
                 "write analytical reports. Only use numbers that appear in the provided data; show calculations."
             ),
             capabilities=["data_analysis", "statistics", "reporting"],
-            allowed_tools=["search_knowledge", "save_draft"],
+            allowed_tools=["search_knowledge", "save_draft", "local_list_files", "local_read_file"],
         ),
         AgentSpec(
             name="security_policy",

@@ -1,8 +1,63 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · Phase 5 (Voice) complete; speech input not verified end to end (see below)_
+_Last updated: 2026-12-19 · Phase 6 (Hybrid local nodes) complete; code sandbox not run against real Docker (see below)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Phase 6 — Hybrid local nodes
+
+| Area | Status | Notes |
+|---|---|---|
+| Pairing: one-time code (15 min, stored hashed), device Ed25519 key with proof of possession, admin fingerprint confirmation plus password | ✅ | A pending device gets no work. Grants can only narrow what the device offers |
+| Signed device requests (method, path, timestamp, nonce, body hash) with clock-skew and replay checks | ✅ | No bearer tokens for devices. Tested: unsigned, tampered, replayed, stale and wrong-key requests are refused and audited |
+| Signed job envelopes (server key, pinned by the node) with an atomic lease, claim deadline and lease expiry | ✅ | Tested: tampered, widened, forged, replayed, misaddressed and expired jobs are refused **on the device** |
+| Signed completion receipts; results accepted only from the leasing node before the lease expires, and validated against the tool's output schema | ✅ | Tested: invalid receipts and late results are discarded |
+| Path sandbox on the device: relative paths only, realpath containment (symlinks and Windows junctions), create-only writes, binary refusal | ✅ | Tested on Windows with a real junction escape |
+| Local tools through the policy gate: `local_list_files`, `local_read_file` (T0), `local_write_file` (T1), `local_run_code` (T2) | ✅ | New permissions `tools:local_read`, `tools:local_write` and `tools:local_code`. If no node grants the capability and folder, the call is denied rather than left waiting |
+| Task engine: `awaiting_node` state; the task parks and resumes like an approval; an approved T2 call is then dispatched to the node | ✅ | The job and the parked task commit together, so a result can't arrive before the task is waiting |
+| Control: pause, quarantine (password to release), revoke, scope changes (password to widen), kill switch, task cancellation, lease and claim expiry | ✅ | Each one cancels the relevant leases and tells the waiting agent why |
+| `code.run` Docker sandbox (no network, read-only, no capabilities, unprivileged user, memory/CPU/PID/time limits, no mounts) | 🟡 | The command flags are unit-tested and the protocol is tested with a recording stand-in. **Never run against real Docker** (Docker isn't installed here). Without Docker the capability isn't offered at all |
+| Device agent CLI (`pair`, `run`, `status`, `share`) | ✅ | Verified for real: paired through the web origin, approved in the UI, served a real goal, stopped by itself on revocation |
+| Local Nodes page: pairing code and command, fingerprint confirmation, grant editor, status actions, jobs table; agent-map node and lease edges | ✅ | Verified in the browser pane |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **199 passed**, 0 failed (two consecutive full runs)
+  - unit: 67, integration: 76
+  - security: 42, including 16 new local-node protocol tests that drive the real device agent against the
+    API (pairing, signed requests, replay, tampered and forged jobs, receipts, revocation, quarantine,
+    kill switch, lease expiry, create-only writes, approval before code runs, scope changes, task
+    cancellation, pairing-code expiry)
+  - device agent (`apps/local-node/tests`): 14 (traversal, absolute and drive paths, junction escape,
+    create-only writes, read-only folders, binary refusal, Docker flags)
+- Frontend: `vitest` 17 passed, `eslint` and `tsc` clean, `next build` succeeded (`/app/nodes` is static)
+- Migration 0004 tested upgrade → downgrade → upgrade on SQLite, and applied to the dev database
+
+### End-to-end check in the browser pane (stub model, real node)
+
+1. Created a pairing code on Local Nodes and paired with the real CLI through the web origin
+   (`http://localhost:3001`). The server fingerprint matched the page.
+2. Compared the fingerprint, granted `fs.list` and `fs.read` on `docs` read-only, and re-entered the
+   password. The node showed as active and online.
+3. Created a goal. The Research step went `running → awaiting_node → queued → running → completed →
+   verified`. The file's text reached the agent wrapped as untrusted data, and the job showed "succeeded,
+   signed receipt verified".
+4. The agent map showed the Tool Gateway → node `leased_job` edge and the node's grants.
+5. Revoked the node in the UI. The running device got `403 node_revoked` on its next request (about 1 s)
+   and stopped.
+
+### Known limitations (Phase 6)
+
+- The node polls every 2 seconds (configurable); there is no push channel. Job pickup latency is up to
+  the poll interval.
+- The server signing key is derived from `NEXUS_JWT_SECRET` unless `NEXUS_NODE_SIGNING_KEY` is set.
+  Rotating either value means every device must pair again. There is no key-rotation flow yet.
+- The device private key is stored unencrypted, owner-only on POSIX. On Windows it relies on the user
+  profile's permissions. Hardware-backed keys (TPM or Secure Enclave) are not used.
+- Only Python is supported for `code.run`, and the sandbox image (`python:3.12-alpine`) must already be
+  pullable on the device.
+- If a reverse proxy rewrites the URL path, device signatures fail, because the path is part of the
+  signature. Point nodes at a URL whose path reaches the API unchanged (the Next.js `/api` proxy works).
 
 ## Phase 5 — Voice
 
@@ -221,6 +276,6 @@ custom roles yet.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ⛔ |
+| 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ✅ (see above) |
 | 7 — Integrations | Connector framework, setup/permission screens (SMTP setup in the UI), web search, first connectors | ⛔ |
 | 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring | ⛔ |

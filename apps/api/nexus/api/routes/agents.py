@@ -10,7 +10,7 @@ from nexus.agents.registry import AGENTS, sync_agents
 from nexus.api.deps import DB, client_ip, require
 from nexus.core.errors import NotFound
 from nexus.db.base import utcnow
-from nexus.models import Agent, AgentExecution, LocalNode, Task
+from nexus.models import Agent, AgentExecution, JobLease, LocalNode, Task
 from nexus.schemas.work import AgentExecutionOut, AgentOut, AgentUpdate
 from nexus.services import audit
 from nexus.services.auth import Principal
@@ -92,15 +92,25 @@ def agent_map(db: DB, p: Read, hours: int = 24) -> dict[str, Any]:
         })
     nodes.append({"id": "tool_gateway", "type": "gateway", "label": "Tool Gateway", "placement": "cloud",
                   "status": "paused" if ws.paused_at else "online", "tools": sorted(TOOLS)})
-    for n in db.scalars(select(LocalNode).where(LocalNode.workspace_id == p.workspace_id, LocalNode.status != "revoked")):
-        nodes.append({"id": f"node:{n.id}", "type": "local_node", "label": n.name, "placement": "local", "status": n.status,
+    from nexus.nodes.service import is_online
+
+    local_nodes = list(db.scalars(select(LocalNode).where(LocalNode.workspace_id == p.workspace_id,
+                                                          LocalNode.status.in_(("pending", "active", "paused", "quarantined")))))
+    for n in local_nodes:
+        open_jobs = db.scalar(select(func.count()).select_from(JobLease).where(
+            JobLease.node_id == n.id, JobLease.status.in_(("queued", "leased"))))
+        status = n.status if n.status != "active" else ("online" if is_online(n) else "offline")
+        nodes.append({"id": f"node:{n.id}", "type": "local_node", "label": n.name, "placement": "local", "status": status,
+                      "workload": open_jobs, "capabilities": n.capabilities or [],
+                      "roots": [r["name"] for r in n.allowed_paths or []], "fingerprint": n.fingerprint,
                       "last_heartbeat_at": n.last_seen_at.isoformat() if n.last_seen_at else None})
 
     edges: list[dict[str, Any]] = [
         {"source": "user", "target": "orchestrator", "kind": "goal", "structural": True},
         {"source": "security_policy", "target": "tool_gateway", "kind": "authorized_execution", "structural": True},
         {"source": "auditor", "target": "orchestrator", "kind": "verification", "structural": True},
-    ]
+    ] + [{"source": "tool_gateway", "target": f"node:{n.id}", "kind": "leased_job", "structural": True}
+         for n in local_nodes if n.status in ("active", "paused")]
     for a in agents:
         if AGENTS[a.name].assignable:
             edges.append({"source": "orchestrator", "target": a.name, "kind": "delegation", "structural": True})
@@ -135,9 +145,16 @@ def agent_map(db: DB, p: Read, hours: int = 24) -> dict[str, Any]:
                   "decision": (c.policy_decision or {}).get("decision")}
         edges.append({"source": c.agent_name, "target": "security_policy", "kind": "action_request",
                       "title": f"{c.tool_name} request", **common})
-        if c.status in ("succeeded", "failed", "running"):
+        if c.status in ("succeeded", "failed", "running", "dispatched"):
             edges.append({"source": "security_policy", "target": "tool_gateway", "kind": "authorized_execution",
                           "title": f"{c.tool_name} executed", **common})
+    for j in db.scalars(select(JobLease).where(JobLease.workspace_id == p.workspace_id, JobLease.created_at >= since)
+                        .order_by(JobLease.created_at.desc()).limit(100)):
+        edges.append({"source": "tool_gateway", "target": f"node:{j.node_id}", "kind": "leased_job", "structural": False,
+                      "task_id": str(j.task_id) if j.task_id else None, "job_id": str(j.id),
+                      "tool_execution_id": str(j.tool_execution_id) if j.tool_execution_id else None,
+                      "title": f"{j.payload.get('tool', j.capability)} job", "status": j.status,
+                      "updated_at": (j.finished_at or j.leased_at or j.created_at).isoformat()})
     return {"nodes": nodes, "edges": edges, "generated_at": utcnow().isoformat(),
             "kill_switch": ws.paused_at is not None}
 

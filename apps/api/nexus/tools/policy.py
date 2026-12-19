@@ -8,8 +8,9 @@ Decision order (first match wins):
   5. arguments fail the tool's input schema     -> deny
   6. goal owner inactive or lacks permissions   -> deny
   7. tool's integration not configured          -> deny (never ask a human to approve something that cannot run)
-  8. per-task tool budget exhausted             -> deny
-  9. tier T0/T1 -> allow; T2 -> approval; T3 -> approval + step-up re-authentication
+  8. local-node tool with no active node granted that capability / folder -> deny
+  9. per-task tool budget exhausted             -> deny
+ 10. tier T0/T1 -> allow; T2 -> approval; T3 -> approval + step-up re-authentication
 """
 
 from __future__ import annotations
@@ -86,6 +87,12 @@ def evaluate(
         return _deny(f"The goal owner lacks permission: {', '.join(missing)}", spec.risk_tier)
     if not spec.configured():
         return _deny(f"{tool_name} is not configured on this server", spec.risk_tier)
+    if spec.node_capability:
+        from nexus.nodes.service import eligibility_problem
+
+        problem = eligibility_problem(db, workspace_id, spec, normalized)
+        if problem:
+            return _deny(problem, spec.risk_tier)
     used = db.scalar(select(func.count()).select_from(ToolExecution).where(ToolExecution.task_id == task_id))
     if used >= get_settings().max_tool_calls_per_task:
         return _deny("Tool-call budget for this task is exhausted", spec.risk_tier)

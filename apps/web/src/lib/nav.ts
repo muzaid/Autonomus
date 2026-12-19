@@ -15,7 +15,7 @@ export const NAV: NavItem[] = [
   { slug: "knowledge", label: "Knowledge Base", href: "/app/knowledge", summary: "Documents and memory" },
   { slug: "automations", label: "Automations", href: "/app/automations", phase: 7, summary: "Recurring and scheduled workflows" },
   { slug: "integrations", label: "Integrations", href: "/app/integrations", phase: 7, summary: "Connectors, scopes and health" },
-  { slug: "nodes", label: "Local Nodes", href: "/app/nodes", phase: 6, summary: "Enrolled devices and capabilities" },
+  { slug: "nodes", label: "Local Nodes", href: "/app/nodes", summary: "Paired devices, granted folders and leased jobs" },
   { slug: "approvals", label: "Approval Center", href: "/app/approvals", summary: "Review sensitive actions" },
   { slug: "activity", label: "Activity Logs", href: "/app/activity", summary: "Append-only audit trail" },
   { slug: "settings", label: "Settings", href: "/app/settings", summary: "Profile, sessions, users and roles" },

@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     task_lease_seconds: int = 300
     max_parallel_tasks: int = 4
 
+    # Local nodes
+    # Base64 32-byte Ed25519 seed used to sign node jobs. Unset: derived from NEXUS_JWT_SECRET.
+    node_signing_key: str | None = None
+    node_pairing_ttl_minutes: int = 15
+    node_job_claim_ttl_seconds: int = 600  # a queued job must be claimed within this time
+    node_lease_grace_seconds: int = 30  # added to the tool timeout to form the execution lease
+    node_offline_after_seconds: int = 90
+
     @model_validator(mode="after")
     def _validate(self) -> "Settings":
         if self.environment == "production":

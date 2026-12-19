@@ -41,9 +41,9 @@ export type EdgeGroup = {
   status: "active" | "waiting" | "failed" | "done" | "idle";
 };
 
-const ACTIVE = new Set(["queued", "running", "retrying", "planning", "pending"]);
-const WAITING = new Set(["awaiting_approval"]);
-const FAILED = new Set(["failed", "denied", "cancelled"]);
+const ACTIVE = new Set(["queued", "running", "retrying", "planning", "pending", "leased", "dispatched"]);
+const WAITING = new Set(["awaiting_approval", "awaiting_node"]);
+const FAILED = new Set(["failed", "denied", "cancelled", "expired"]);
 
 /** Merge structural and live edges per (source, target, kind); compute an overall status for styling. */
 export function groupEdges(edges: MapEdge[]): EdgeGroup[] {
