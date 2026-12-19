@@ -1,3 +1,8 @@
 node_modules
 .next
 .env*
+.next-e2e
+e2e/.out
+test-results
+playwright-report
+*.tsbuildinfo
