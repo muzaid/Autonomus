@@ -56,6 +56,9 @@ class Worker:
         try:
             expire_stale(db)
             purge_expired(db)  # memory retention
+            from nexus.services.voice import purge_due_transcripts
+
+            purge_due_transcripts(db)  # voice transcript retention
             db.commit()
         except Exception:
             db.rollback()

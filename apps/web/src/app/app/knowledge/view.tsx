@@ -73,7 +73,7 @@ function MemoryRow({ m, onChange }: { m: Memory; onChange: () => void }) {
             <p className="text-sm">{m.content}</p>
           )}
           <p className="mt-1 text-xs text-muted">
-            {m.kind} · {m.scope.replace("_", " ")} · {m.private ? "private to you" : "shared with workspace"} · from {m.source_type}
+            {m.kind} · {m.scope.replaceAll("_", " ")} · {m.private ? "private to you" : "shared with workspace"} · from {m.source_type}
             {m.expires_at ? ` · deletes ${formatTime(m.expires_at)}` : ""} · confidence {Math.round(m.confidence * 100)}%
           </p>
           <ErrorNote error={error} />

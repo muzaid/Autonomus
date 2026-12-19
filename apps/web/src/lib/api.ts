@@ -439,3 +439,39 @@ export const knowledge = {
   search: (q: string) => api<{ query: string; results: SearchHit[] }>(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}`),
   sources: () => api<{ sources: Source[] }>("/api/v1/research/sources"),
 };
+
+// ---------------------------------------------------------------- Phase 5: voice
+
+export type VoiceProviderName = "browser" | "openai_compatible";
+export type VoiceSession = {
+  id: string;
+  conversation_id: string | null;
+  status: string;
+  mode: "push_to_talk" | "hands_free";
+  stt_provider: VoiceProviderName;
+  tts_provider: VoiceProviderName;
+  voice: string | null;
+  transcript_retention: "keep" | "30d" | "none";
+  audio_retention: string;
+  started_at: string;
+  ended_at: string | null;
+  meta: Record<string, unknown>;
+};
+export type VoiceProviders = {
+  stt: { name: VoiceProviderName; available: boolean | "client"; note: string }[];
+  tts: { name: VoiceProviderName; available: boolean | "client"; note: string }[];
+  server_voices: string[];
+  audio_retention: string;
+};
+
+export const voiceApi = {
+  providers: () => api<VoiceProviders>("/api/v1/voice/providers"),
+  start: (b: Partial<Pick<VoiceSession, "mode" | "stt_provider" | "tts_provider" | "voice" | "transcript_retention">>) =>
+    api<VoiceSession>("/api/v1/voice/sessions", { method: "POST", body: JSON.stringify(b) }),
+  update: (id: string, b: Partial<Pick<VoiceSession, "mode" | "voice" | "transcript_retention">>) =>
+    api<VoiceSession>(`/api/v1/voice/sessions/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
+  end: (id: string) => api<VoiceSession>(`/api/v1/voice/sessions/${id}/end`, { method: "POST" }),
+  sessions: () => api<Page<VoiceSession>>("/api/v1/voice/sessions"),
+  session: (id: string) => api<VoiceSession & { messages: Message[] }>(`/api/v1/voice/sessions/${id}`),
+  deleteTranscript: (id: string) => api<{ deleted: number }>(`/api/v1/voice/sessions/${id}/transcript`, { method: "DELETE" }),
+};

@@ -1,8 +1,52 @@
 # NEXUS AI — Build Status
 
-_Last updated: 2026-12-19 · Phase 4 (Frontend: agent map, knowledge, research, notifications) complete_
+_Last updated: 2026-12-19 · Phase 5 (Voice) complete; speech input not verified end to end (see below)_
 
 Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Phase 5 — Voice
+
+| Area | Status | Notes |
+|---|---|---|
+| Voice sessions API (start, history, update, end, delete transcript), one active session per user | ✅ | `audio_retention` is always `none` |
+| Transcript retention: keep / 30 days / delete at end, purged by the worker | ✅ | |
+| Voice safety gate (deterministic, runs before the model) | ✅ | Read-back of sensitive requests and a draft-goal offer; voice can never approve; clarification for low confidence, confusable numbers, missing exact recipients and vague dates; negation respected; gated turns audited |
+| Speech providers: browser (Web Speech API) and server (OpenAI-compatible STT/TTS) | 🟡 | Server adapters tested against simulated HTTP. **Never run against a real speech API** (no key here) |
+| Browser speech **output**: sentence-by-sentence streaming TTS, captions, voice selection | ✅ | Verified in the browser pane: Thinking → Speaking (speechSynthesis active) → Ready, with speech starting before the reply finished streaming |
+| Interruption (barge-in) | ✅ | Verified in the browser: Interrupt stops speech immediately, the stream is cancelled server-side, and the partial reply is saved as "(interrupted)" |
+| Browser speech **input**: push-to-talk (button or Space), hands-free with indicator, live partial transcript | 🟡 | **Not verified end to end.** The test browser blocks the microphone. Verified there: the permission-denied path shows a clear message and the state recovers. Needs a manual test on a real browser with a microphone |
+| Server speech input: MediaRecorder + energy-based VAD auto-stop | 🟡 | Implemented. VAD energy function unit-tested. Not run with a real microphone |
+| Voice states (idle, listening, thinking, speaking, muted, reconnecting, error, ended) | ✅ | State-machine unit tests |
+| Reconnection of the chat stream with backoff | 🟡 | Implemented; not exercised by an automated test |
+| Microphone / output device selectors | 🟡 | The microphone choice applies to server STT; the output choice (`setSinkId`) applies to server TTS. Browser providers always use the system default (a browser limitation, noted in the UI) |
+| Bug fixes found while testing | ✅ | Chat-socket race when a client disconnects mid-reply (existed since Phase 2); a remount froze the voice state; a mic error blocked the next typed turn; speech leaked after an interrupt; labels showed only the first underscore replaced |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **169 passed**, 0 failed (two consecutive full runs)
+  - unit: 67, including 31 voice-safety tests (misheard amounts, teens vs tens, spoken email addresses,
+    recipients never guessed, relative dates, negation, approval attempts, confidence thresholds)
+  - integration: 76, including 13 voice tests (sessions, retention, gate over the WebSocket, model never
+    called for gated turns, approvals untouched by voice, STT/TTS adapters, input validation)
+  - security: 26
+- Frontend: `vitest` **17 passed** (7 new: chunker, state machine, speech queue and barge-in, VAD),
+  `eslint` clean, `next build` succeeded
+
+### How to verify speech input yourself
+
+1. Open http://localhost:3000/app/voice in Chrome or Edge, start a push-to-talk session, and allow the
+   microphone.
+2. Hold the button and say "What can you do?". The live transcript should appear, then a spoken reply.
+3. Say "Send fifty dollars to John tomorrow". NEXUS should ask whether you meant 50 or 15, for John's exact
+   address and for the exact date, and nothing is sent.
+4. Say "Approve it". NEXUS should refuse, because voice can't approve.
+
+### Known limitations (Phase 5)
+
+- The voice safety analyzer is rule-based English. Other languages get only the confidence and approval
+  checks.
+- Browser recognition in Chrome and Edge sends audio to the vendor's cloud service. The UI and docs say so.
+- There's no wake word; hands-free mode re-arms the microphone only after each reply.
 
 ## Phase 4 — Frontend: agent map, knowledge, research, notifications
 
@@ -177,7 +221,6 @@ custom roles yet.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 5 — Voice | Browser speech-to-text and text-to-speech behind a provider interface, push-to-talk, interrupting replies, voice safety gates | ⛔ |
 | 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ⛔ |
 | 7 — Integrations | Connector framework, setup/permission screens (SMTP setup in the UI), web search, first connectors | ⛔ |
 | 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring | ⛔ |

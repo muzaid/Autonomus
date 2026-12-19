@@ -6,7 +6,7 @@ export type NavItem = { slug: string; label: string; href: string; phase?: numbe
 export const NAV: NavItem[] = [
   { slug: "overview", label: "Overview", href: "/app", summary: "System status and recent activity" },
   { slug: "chat", label: "AI Chat", href: "/app/chat", summary: "Streaming chat with the orchestrator" },
-  { slug: "voice", label: "Voice Assistant", href: "/app/voice", phase: 5, summary: "Push-to-talk voice sessions" },
+  { slug: "voice", label: "Voice Assistant", href: "/app/voice", summary: "Push-to-talk voice sessions" },
   { slug: "agents", label: "Agent Center", href: "/app/agents", summary: "Agents, status and the live agent map" },
   { slug: "tasks", label: "Task Manager", href: "/app/tasks", summary: "Task queue, timelines and retries" },
   { slug: "projects", label: "Projects", href: "/app/projects", summary: "Goals, projects and milestones" },

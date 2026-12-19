@@ -3,11 +3,12 @@
 An autonomous AI assistant and business operating system: multi-agent orchestration, durable tasks,
 human approval for sensitive actions, memory, voice and a cloud + local hybrid runtime.
 
-> **Status:** Phases 1–4 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
+> **Status:** Phases 1–5 are done. That covers auth, RBAC, tenancy, the audit trail, the AI provider layer,
 > the orchestrator, 8 specialist agents and an auditor, the durable task engine, and streaming chat. It
 > also covers goals with a live timeline, a tool registry with a deterministic policy gate, human
-> approvals tied to the exact action, a live interactive agent map, memory and knowledge, and research
-> views. Voice, local nodes and integration setup screens are **not built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
+> approvals tied to the exact action, a live interactive agent map, memory and knowledge, research
+> views, and a voice assistant with safety checks. Local nodes and integration setup screens are **not
+> built yet**. See [BUILD_STATUS.md](BUILD_STATUS.md) for exactly what works and what is tested.
 
 ## Repository layout
 
@@ -197,6 +198,41 @@ Open **Knowledge Base** (`/api/v1/memory`, `/api/v1/knowledge/*`).
 
 There is one live connection per browser tab. New approval requests trigger a toast, a badge on Approval
 Center, and a count in the browser tab title.
+
+## Voice assistant
+
+Open **Voice Assistant** (`/api/v1/voice/*`, with spoken turns going over `/api/v1/ws/chat`).
+
+- **Modes:**
+  - **Push to talk** (default): hold the button or the Space bar while you speak.
+  - **Hands-free** (opt-in): the microphone turns back on between turns, and a red "Hands-free" banner
+    stays on screen the whole time.
+- **Speech providers:**
+  - **Browser** (Web Speech API): live partial transcripts, plus your device's own voices. In Chrome and
+    Edge, the recognition audio is processed by the browser vendor's speech service.
+  - **Server** (OpenAI-compatible `/audio/transcriptions` and `/audio/speech`, using
+    `NEXUS_OPENAI_API_KEY`): for browsers without built-in recognition. Recording stops automatically on
+    silence, and audio is transcribed in memory.
+  - **No audio is ever stored.**
+- **Conversation features:**
+  - Replies are spoken sentence by sentence as they stream in, and captions are always shown.
+  - **Interrupt** or start talking to cut the reply off. The partial reply is saved and marked as
+    interrupted.
+  - Text mode is available at any time.
+  - You can choose the microphone, output device and voice (where the provider supports it).
+  - If the connection drops, the session reconnects with backoff.
+- **Safety gate.** Every spoken turn passes through `nexus/voice/safety.py` before any model sees it:
+  - A request to send, pay, transfer, buy, delete, publish or similar gets a **read-back** of the
+    recipient, amount and date it heard, plus a **Create goal from this** button. The resulting goal still
+    needs on-screen approval for any sensitive step.
+  - Any attempt to approve by voice is refused and logged.
+  - Recognition confidence below 85% (for sensitive requests), confusable numbers (fifteen/fifty,
+    thirteen/thirty), a missing exact address, or a vague date ("tomorrow") triggers one clarification
+    question. Recipients and amounts are never guessed.
+  - A negated request ("don't send…") is respected and nothing is done.
+- **Retention:** each session's transcript is either kept, deleted 30 days after the session (by the
+  worker), or deleted when the session ends. You can also delete a transcript at any time. Starting a new
+  session ends any session you abandoned (a reload or closed tab) and applies its retention rule.
 
 ## Run with Docker Compose (PostgreSQL + Redis)
 

@@ -30,6 +30,7 @@ from nexus.db.session import SessionLocal
 from nexus.models import Agent, Approval, Message, Task, TaskEvent
 from nexus.schemas.work import MessageOut
 from nexus.services import chat
+from nexus.services import voice as voice_svc
 from nexus.services.auth import Principal, resolve_principal
 from nexus.tasks.engine import aware
 
@@ -100,13 +101,30 @@ async def _accept(ws: WebSocket, permission: str) -> Principal | None:
 # ------------------------------------------------------------------ chat
 
 
-def _prepare(p: Principal, cid: uuid.UUID, content: str) -> dict:
+def _prepare(p: Principal, cid: uuid.UUID, content: str, voice: dict | None) -> tuple[dict, dict | None]:
+    """Store the user turn. For spoken turns, run the voice safety gate; a gated turn gets a
+    deterministic reply and never reaches the model."""
     db = SessionLocal()
     try:
         conv = chat.get_conversation(db, workspace_id=p.workspace_id, user_id=p.user_id, conversation_id=cid)
-        msg = chat.add_user_message(db, conv, content)
+        gated = None
+        if voice is not None:
+            if not p.has("voice:use"):
+                raise AppError("Voice is not enabled for your role", code="forbidden", status_code=403)
+            vs = voice_svc.session_for_conversation(db, conv.id)
+            if vs is None or vs.user_id != p.user_id or vs.status != "active":
+                raise AppError("No active voice session for this conversation", code="voice_session_inactive", status_code=409)
+            raw = voice.get("confidence")
+            confidence = float(raw) if isinstance(raw, int | float) and 0 <= raw <= 1 else None
+            msg = chat.add_user_message(db, conv, content)
+            analysis, reply = voice_svc.gate(db, conv=conv, text=content, confidence=confidence)
+            msg.meta = voice_svc.voice_meta(analysis, confidence, str(vs.id))
+            if reply is not None:
+                gated = MessageOut.model_validate(reply).model_dump(mode="json")
+        else:
+            msg = chat.add_user_message(db, conv, content)
         db.commit()
-        return MessageOut.model_validate(msg).model_dump(mode="json")
+        return MessageOut.model_validate(msg).model_dump(mode="json"), gated
     finally:
         db.close()
 
@@ -165,31 +183,47 @@ async def chat_socket(ws: WebSocket) -> None:
                 content = str(data.get("content", "")).strip()
                 if not content or len(content) > 20000:
                     raise ValueError("content must be 1-20000 characters")
-                ack = await anyio.to_thread.run_sync(_prepare, p, cid, content)
+                voice = data.get("voice") if isinstance(data.get("voice"), dict) else None
+                ack, gated = await anyio.to_thread.run_sync(_prepare, p, cid, content, voice)
             except (ValueError, AppError) as exc:
-                await ws.send_json({"type": "error", "code": "bad_request", "message": getattr(exc, "message", str(exc))})
+                await ws.send_json({"type": "error", "code": getattr(exc, "code", "bad_request"), "message": getattr(exc, "message", str(exc))})
                 continue
             await ws.send_json({"type": "ack", "message": ack})
+            if gated is not None:  # voice safety gate answered; the model is not called
+                await ws.send_json({"type": "done", "message": gated, "gated": True})
+                continue
             q: asyncio.Queue = asyncio.Queue()
             stop = threading.Event()
             thread = threading.Thread(target=_stream_worker, args=(p, cid, loop, q, stop), daemon=True)
             thread.start()
 
+            client_gone = asyncio.Event()
+
             async def watch_cancel() -> None:
-                while True:
-                    msg = await ws.receive_json()
-                    if msg.get("type") == "cancel":
-                        stop.set()
-                        return
+                try:
+                    while True:
+                        msg = await ws.receive_json()
+                        if msg.get("type") == "cancel":
+                            stop.set()
+                            return
+                except WebSocketDisconnect:
+                    # The client left mid-reply: stop generating and remember, because this task has
+                    # consumed the disconnect message the main loop would otherwise receive.
+                    stop.set()
+                    client_gone.set()
 
             watcher = asyncio.create_task(watch_cancel())
             try:
                 while (item := await q.get()) is not None:
-                    await ws.send_json(item)
+                    if not client_gone.is_set():
+                        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                            await ws.send_json(item)
             finally:
                 watcher.cancel()
                 with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect):
                     await watcher
+            if client_gone.is_set():
+                return
     except WebSocketDisconnect:
         return
 

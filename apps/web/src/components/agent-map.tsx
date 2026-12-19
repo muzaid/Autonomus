@@ -61,7 +61,7 @@ function NodeShape({ n, selected, onSelect }: { n: Placed; selected: boolean; on
         {n.label.length > 19 ? `${n.label.slice(0, 18)}…` : n.label}
       </text>
       <text x={x + 14} y={n.y + 15} fill="var(--muted)" fontSize={10.5}>
-        {n.type === "policy_gate" ? "mandatory policy gate" : busy ? `${n.workload} active` : n.status.replace("_", " ")}
+        {n.type === "policy_gate" ? "mandatory policy gate" : busy ? `${n.workload} active` : n.status.replaceAll("_", " ")}
         {n.placement === "sandbox" ? " · sandbox" : n.placement === "local" ? " · local" : ""}
       </text>
     </g>
@@ -108,7 +108,7 @@ function Inspector({ node, group, onClose }: { node: Placed | null; group: EdgeG
       {node && (
         <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5">
           <dt className="text-muted">Status</dt><dd><WorkStatus status={node.status} /></dd>
-          <dt className="text-muted">Type</dt><dd>{node.type.replace("_", " ")} · {node.placement}</dd>
+          <dt className="text-muted">Type</dt><dd>{node.type.replaceAll("_", " ")} · {node.placement}</dd>
           {node.workload !== undefined && (<><dt className="text-muted">Workload</dt><dd>{node.workload} active tasks</dd></>)}
           {node.current_task && (
             <>
@@ -243,7 +243,7 @@ export function AgentMapView() {
             <thead className="text-xs text-muted uppercase"><tr><th scope="col" className="py-1 pr-3">Name</th><th scope="col" className="py-1 pr-3">Type</th><th scope="col" className="py-1 pr-3">Status</th><th scope="col" className="py-1 pr-3">Workload</th><th scope="col" className="py-1">Current task</th></tr></thead>
             <tbody className="divide-y divide-line">
               {nodes.map((n) => (
-                <tr key={n.id}><td className="py-1.5 pr-3">{n.label}</td><td className="pr-3 text-muted">{n.type.replace("_", " ")} · {n.placement}</td>
+                <tr key={n.id}><td className="py-1.5 pr-3">{n.label}</td><td className="pr-3 text-muted">{n.type.replaceAll("_", " ")} · {n.placement}</td>
                   <td className="pr-3"><WorkStatus status={n.status} /></td><td className="pr-3">{n.workload ?? "—"}</td><td>{n.current_task?.title ?? "—"}</td></tr>
               ))}
             </tbody>

@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     local_model_base_url: str | None = None
     local_model: str = "llama3.1"
 
+    # Voice. Browser speech (Web Speech API) needs no configuration; server speech uses the
+    # OpenAI-compatible key/base URL above.
+    voice_stt_model: str = "whisper-1"
+    voice_tts_model: str = "tts-1"
+    voice_default: str = "alloy"
+    voice_max_audio_bytes: int = 10_000_000
+
     # Email (send_email tool). Unset = tool reports "not configured" and never pretends to send.
     smtp_host: str | None = None
     smtp_port: int = 587

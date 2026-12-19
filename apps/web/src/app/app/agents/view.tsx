@@ -49,7 +49,7 @@ export default function AgentsPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-semibold">{a.display_name}</h2>
-                <p className="text-xs text-muted uppercase">{a.type.replace("_", " ")} · {a.placement}</p>
+                <p className="text-xs text-muted uppercase">{a.type.replaceAll("_", " ")} · {a.placement}</p>
               </div>
               <WorkStatus status={a.status} />
             </div>
