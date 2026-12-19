@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+/* NEXUS design tokens — dark-first, calm, operational. */
+:root {
+  --canvas: #0b1020;
+  --surface: #111831;
+  --surface-2: #17203d;
+  --border: #243055;
+  --text: #e6ebf5;
+  --muted: #93a0bf;
+  --primary: #38bdf8;
+  --primary-strong: #0ea5e9;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --danger: #f87171;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --radius-ctl: 12px;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Agent map: moving dashes on active connections (disabled by the reduced-motion rule above). */
+@keyframes nexus-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.nexus-flow {
+  animation: nexus-flow 1.2s linear infinite;
+}

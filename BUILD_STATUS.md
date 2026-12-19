@@ -1,0 +1,183 @@
+# NEXUS AI — Build Status
+
+_Last updated: 2026-12-19 · Phase 4 (Frontend: agent map, knowledge, research, notifications) complete_
+
+Legend: ✅ implemented and tested · 🟡 implemented, partly verified · ⛔ not started
+
+## Phase 4 — Frontend: agent map, knowledge, research, notifications
+
+| Area | Status | Notes |
+|---|---|---|
+| Interactive agent map (SVG) from live data | ✅ | Layered layout, policy gate drawn distinctly and as the only path to the tool gateway, counts per edge, animation for running and waiting work. Inspector shows status, current task, workload, heartbeat, stats, tools and recent edge activity |
+| Map filters (active only, connection kind, cloud/local) and Table view | ✅ | Nodes and edges are reachable by keyboard and labelled for screen readers. Animation is turned off when the system's reduced-motion setting is on |
+| Map API: structural edges + live delegation, verification and tool-request/execution edges | ✅ | Tested: there is never a direct agent → gateway edge |
+| Memory API: create, list/search, correct, delete, delete-all-mine, export (JSON), retention + purge, private vs shared | ✅ | Every action is audited |
+| Secret guard for memory and documents | ✅ | Refuses passwords, API keys (Anthropic, AWS, GitHub, Slack), private keys, JWTs and card numbers. Pattern-based, so it can miss secrets or flag harmless text |
+| Knowledge documents (text up to 1 MB), keyword search across memories and documents | ✅ | Filtered by workspace and visibility before ranking. **No semantic (embedding) search yet** |
+| `search_knowledge` tool (T0) for agents, using the goal owner's visibility | ✅ | Test: another member's private memories never reach the agent |
+| Research page: start a research goal (optional starting URLs), list every fetched source, research reports | ✅ | `GET /api/v1/research/sources` |
+| Knowledge Base page: search, memories (add, correct, delete, export, delete all), documents (load file or paste, view, delete) | ✅ | |
+| Approval notifications: toast, nav badge, `(n)` in the tab title | ✅ | In-app only; no email or push notifications |
+| One shared live-events WebSocket per tab | ✅ | Pages used to open one each |
+| Polish: map scrolls sideways when narrow, small file sizes shown in bytes, explicit input labels, risk badges keep their size | ✅ | |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **125 passed**, 0 failed
+  - unit: 36
+  - integration: 63 (12 new knowledge/memory/research/map tests)
+  - security: 26
+- Frontend: `vitest` **10 passed** (3 new map layout/grouping/filter tests), `eslint` clean, `next build`
+  succeeded
+- Browser end to end, with a throwaway local test server as the model:
+  - started a research question from the Research page
+  - when the agent's T3 request arrived: a toast, an Approval Center badge of 1 and "(1)" in the tab title
+  - the map showed amber (awaiting approval), red (denied email) and green (done) paths
+  - clicking the amber edge listed both delete requests (one earlier one succeeded, one waiting)
+  - knowledge search found the seeded document
+  - a fake API key was refused when saving a memory
+  - rejecting the approval cleared the badge and the tab title live
+
+### Known limitations (Phase 4)
+
+- Search is keyword-based; there are no embeddings or pgvector yet.
+- Only text documents are supported (no PDF or Word extraction yet).
+- The map layout is fixed by layer (no dragging or zooming). With many agents per layer, labels are
+  shortened.
+- The live Claude call and real SMTP are still unverified on this machine.
+
+## Phase 3 — Security: tools, policy gate, approvals
+
+| Area | Status | Notes |
+|---|---|---|
+| Tool registry (name, description, input/output schemas, permissions, risk tier, timeout, approval rules, logging) | ✅ | 4 real tools. `GET /api/v1/tools`; mirrored to the `tools` table |
+| `web_fetch` (T0) with SSRF protection | ✅ | http/https on ports 80/443 only, public IPs only, re-checked on each redirect, 2 MB / 15 s limits, scripts stripped. Live-fetched example.com in the browser |
+| `save_draft` (T1) · `delete_document` (T3) | ✅ | Idempotent drafts. Deletion needs approval plus re-authentication |
+| `send_email` (T2) over SMTP | 🟡 | Approval → send path tested against a simulated SMTP server. **Not sent through a real SMTP server.** If SMTP isn't set up the tool is denied and nothing is sent |
+| Deterministic policy engine (9 ordered rules) | ✅ | Kill switch, registered tools only, per-agent allowlist in code, agent enabled, schema-checked arguments, goal owner's permissions, integration set up, tool-call budget, tier |
+| Approvals tied to an exact-payload SHA-256 hash | ✅ | The client must send back the hash it reviewed. The gateway recomputes it before running. Tampering voids the approval. Single use. A policy-version bump voids outstanding approvals |
+| Expiry (24 h for T2, 1 h for T3), rejection, separation of duties, step-up for T3 | ✅ | Members can't approve. Approvers need the tool's own permission. Agents have no route to approve anything |
+| Agent tool loop with pause/resume (`awaiting_approval`, state saved in `task.state`) | ✅ | Rejected or expired calls are reported to the agent, which carries on without them |
+| Idempotent side effects · "outcome unknown" when cut off mid-call | ✅ dedupe · 🟡 crash path | Crash-during-send handling is implemented but has no test that kills the process |
+| Kill switch (`/api/v1/system/kill-switch`, Settings → Emergency stop) | ✅ | Stops leasing and denies all tools; owners and operators only |
+| Auditor agent → goals reach **verified** only when the audit passes | ✅ | The audit sees step outputs plus the recorded tool log |
+| Audit trail: policy.decision, approval.requested/approved/rejected/expired/invalidated, tool.execute, system.kill_switch | ✅ | |
+| Live approval events on `/ws/events` | ✅ | |
+| Web: Approval Center (pending and history, exact arguments, hash, risk badge, expiry, note, password for T3), tool calls in task timelines, kill switch, Overview count | ✅ | Verified in the browser (see below) |
+| Bug fix: timestamps from SQLite were sent without a timezone, so times displayed in the wrong zone | ✅ | New `UTCDateTime` column type plus a regression test |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **113 passed**, 0 failed
+  - unit: 36 (includes 15 SSRF/web_fetch tests)
+  - integration: 51
+  - security: 26 (includes 17 new tool/approval tests)
+- New security tests cover:
+  - a T2 call waits for approval and runs once
+  - a mismatched review hash returns 409
+  - changing the arguments after approval means no email is sent
+  - rejection and expiry
+  - who may approve: member 403, operator OK; an operator approving T3 gets 403
+  - a T3 call without the password or with a wrong one returns 401
+  - unregistered or non-allowlisted tools and bad arguments are denied and never create an approval
+  - a goal owner without permission can't have agents send
+  - an integration that isn't set up is denied, not faked
+  - the kill switch
+  - injected web-page text can't escalate
+  - identical calls are deduplicated
+  - a failed audit leaves the goal unverified
+  - approvals are isolated between workspaces
+- Frontend: `vitest` 7 passed, `eslint` clean, `next build` succeeded
+- Browser end to end, with a throwaway local test server playing the model, scripted to call tools:
+  - research live-fetched example.com (T0, allowed)
+  - communications' email was denied because SMTP isn't set up, and no approval was requested
+  - operations' delete went to the Approval Center as T3 and was approved with password re-entry
+  - the step resumed, then the final report and an auditor pass: goal **verified**
+  - history shows the approval as consumed, with the reviewer's note
+
+### Known limitations (Phase 3)
+
+- **The live Claude call is still unverified**: there's no `NEXUS_ANTHROPIC_API_KEY` here. The structured
+  step format for tool use has only been run against test doubles and the local test server.
+- There's no web *search* tool (it would need a search API key); research can only read URLs it already
+  knows.
+- DNS rebinding is narrowed (each hop is resolved and checked) but not eliminated: the HTTP client resolves
+  the host again when it connects.
+- The Security & Policy agent is advisory only. Enforcement is deliberately deterministic code.
+- The auditor is itself a model. A lenient model could pass weak evidence (the browser test server always
+  passes). Its prompt requires a successful tool record for any claimed action.
+- Approvals have no notifications outside the app (email or push) yet.
+
+## Phase 2 — AI core
+
+| Area | Status | Notes |
+|---|---|---|
+| Common interface for AI providers (`nexus/ai/providers.py`) | ✅ | generate + stream, structured JSON output, typed errors (not configured / transient / refusal / invalid output) |
+| Anthropic Claude adapter (official SDK, `claude-opus-5-5`) | 🟡 | Request shape, streaming, refusal and auth errors tested against a simulated HTTP transport. **Not yet run against the live API**: no key on this machine |
+| OpenAI-compatible and local adapters | ✅ | Tested with a simulated transport. Also run end to end in the browser against a local test server |
+| No fake answers when unconfigured | ✅ | Chat returns 503 `provider_not_configured`. Goals fail once with a clear message (no retry) |
+| 8 agents (orchestrator, research, business, operations, developer, communications, data analyst, security & policy) + auditor (Phase 3) | ✅ | Each has a single role, output schema, model settings, limits and a tool allowlist (allowlists added in Phase 3). Definitions live in code; only the owner can edit settings |
+| Orchestrator planning, validated server-side | ✅ | Max 8 steps. Assignable agents only, no forward or circular dependencies, no duplicates. Invalid plans are retried and then fail |
+| Clarifying questions → blocked → answer → re-plan | ✅ | |
+| Plan review before execution (on by default, per goal) | ✅ | |
+| Task state machine (queued, planning, planned, running, awaiting_approval, blocked, retrying, completed, verified, failed, cancelled) | ✅ | Every state change is checked on the server and writes an immutable TaskEvent |
+| Leases, expired-lease recovery, limited retries with backoff and jitter, idempotency keys | ✅ | Atomic claiming works on SQLite and PostgreSQL. A worker whose lease was lost can't write results |
+| Cancellation (cascades to dependent tasks) · goal pause/resume/cancel · task retry | ✅ | |
+| Parallel execution of independent steps, dependency gating | ✅ | |
+| Final report with honest success-criteria check | ✅ | Since Phase 3 the auditor's check decides whether a goal is **verified** |
+| Worker: embedded (dev) or `python -m nexus.worker` | ✅ embedded · 🟡 standalone | Standalone process not yet run under Docker |
+| Persistent conversations (private to their owner) | ✅ | |
+| WebSockets: `/ws/chat` (streaming, Stop) and `/ws/events` (task + agent status) | ✅ | Single-use 60-second tickets, Origin check, session-revocation check. Work through the Next.js proxy (verified in the browser) |
+| Agent status, stats, executions, settings API; agent map API from live task data | ✅ | The interactive map **visualization** is Phase 4 |
+| Prompt-injection boundary: content from users and other agents is wrapped in `<untrusted_data>` | ✅ | Wrapped content can't close its own tag. This is a mitigation, not a guarantee |
+| Web: Chat (streaming, Stop, "Run as goal"), Projects (create goal), goal detail (live plan, step outputs, timelines, retry/cancel, clarifications, final report), Agent Center, Task Manager, real data on Overview | ✅ | Verified in the browser: chat stream → goal → plan review → 3 steps (one waiting for two others) → report, all updating live |
+
+### Test results (2026-12-19)
+
+- Backend `pytest`: **80 passed**, 0 failed
+  - unit: 21
+  - integration: 50 (auth 13, chat 8, health/migrations 6, orchestration 12, task engine 11)
+  - security: 9
+- Frontend: `vitest` **7 passed**, `eslint` clean, `next build` succeeded (TypeScript clean)
+- Browser end to end (dev servers):
+  - Without a provider: chat shows the configuration error, and the user's message is kept.
+  - With a local OpenAI-compatible **test server** (a throwaway script outside the repo): streaming chat →
+    Run as goal → planning → plan review → approve → research and operations steps in parallel, then
+    communications → final report. Agent stats and task timelines were correct throughout.
+
+### Known limitations (Phase 2)
+
+- **The live Claude call is unverified.** Set `NEXUS_ANTHROPIC_API_KEY`, then send one chat message and run
+  one goal to confirm.
+- The Next.js dev server warns about "instant navigation" because `/app` pages wait for the client-side
+  session check. Each page opts out with `export const instant = false`.
+- The event feed polls the database every second for each open socket. That's fine for small teams; a
+  Redis pub/sub fan-out is planned for scale.
+- Chat history sent to the model is limited to the last 40 messages (no summarization yet).
+- The dev database holds a demo goal and chat created with the test server. Its contents are labelled
+  `[STUB MODEL]`.
+
+## Phase 1 — Foundation (complete)
+
+| Area | Status | Notes |
+|---|---|---|
+| Config, JSON logging with redaction, error envelope | ✅ | Production refuses unsafe settings |
+| Database models (all required entities) + Alembic migrations (0001–0003) | ✅ | Tests run on the migrations; a test checks they match the models |
+| Append-only audit log and task events | ✅ ORM guard · 🟡 PostgreSQL trigger | Trigger not yet run against a real PostgreSQL |
+| Bootstrap, login, refresh rotation, logout, sessions, CSRF, rate limiting | ✅ | Redis-backed rate limiting not yet tested against a live Redis |
+| RBAC (owner, operator, member; 27 permissions incl. 4 tool permissions + kill switch), tenant isolation | ✅ | |
+| Health checks (database, Redis, LLM) | ✅ | |
+| Web: login/bootstrap, app layout, Overview, Activity Logs, Settings | ✅ | |
+| Dockerfiles + Compose (postgres, redis, api, worker, web), CI workflow | 🟡 | Written but **not run**: Docker isn't installed on this machine. CI not yet run on GitHub |
+
+Still open from Phase 1: sign-in is email and password only (OIDC is planned), and there's no API for
+custom roles yet.
+
+## Upcoming phases
+
+| Phase | Scope | Status |
+|---|---|---|
+| 5 — Voice | Browser speech-to-text and text-to-speech behind a provider interface, push-to-talk, interrupting replies, voice safety gates | ⛔ |
+| 6 — Hybrid | Local node enrollment, signed leased jobs, path sandbox, revocation | ⛔ |
+| 7 — Integrations | Connector framework, setup/permission screens (SMTP setup in the UI), web search, first connectors | ⛔ |
+| 8 — Production | PostgreSQL/Redis CI, Playwright E2E, semantic memory (pgvector), security review, OIDC, monitoring | ⛔ |

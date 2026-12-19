@@ -1,0 +1,441 @@
+// Typed client for the NEXUS API. Auth uses httpOnly cookies set by the API; this module never
+// stores tokens in JS-accessible storage.
+
+export type ComponentHealth = { status: string; detail?: string | null; latency_ms?: number | null };
+export type Health = {
+  status: string;
+  version: string;
+  environment: string;
+  components: Record<string, ComponentHealth>;
+};
+export type Me = {
+  id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  status: string;
+  created_at: string;
+  last_login_at: string | null;
+  workspace: { id: string; name: string };
+  permissions: string[];
+};
+export type User = Omit<Me, "workspace" | "permissions">;
+export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
+export type AuditEvent = {
+  id: string;
+  actor_type: string;
+  actor_id: string | null;
+  action: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  outcome: string;
+  payload_hash: string | null;
+  details: Record<string, unknown>;
+  ip: string | null;
+  request_id: string | null;
+  created_at: string;
+};
+export type AuthSession = {
+  id: string;
+  created_at: string;
+  last_used_at: string;
+  expires_at: string;
+  ip: string | null;
+  user_agent: string | null;
+  current: boolean;
+};
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+type FetchLike = typeof fetch;
+let fetchImpl: FetchLike = (...args) => fetch(...args);
+export function setFetch(f: FetchLike) {
+  fetchImpl = f;
+}
+
+async function raw(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("X-Requested-With", "nexus"); // CSRF guard required by the API for cookie auth
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return fetchImpl(path, { ...init, headers, credentials: "same-origin" });
+}
+
+let refreshing: Promise<boolean> | null = null;
+async function tryRefresh(): Promise<boolean> {
+  refreshing ??= raw("/api/v1/auth/refresh", { method: "POST" })
+    .then((r) => r.ok)
+    .catch(() => false)
+    .finally(() => {
+      setTimeout(() => (refreshing = null), 0);
+    });
+  return refreshing;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  let res = await raw(path, init);
+  if (res.status === 401 && retry && !path.startsWith("/api/v1/auth/")) {
+    if (await tryRefresh()) res = await raw(path, init);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : undefined;
+  if (!res.ok) {
+    const err = body?.error ?? {};
+    let message: string = err.message ?? res.statusText;
+    if (err.code === "validation_error" && Array.isArray(err.details)) {
+      // Turn [{loc: ["body","email"], msg}] into "email: msg" so users know which field to fix.
+      message = err.details
+        .map((d: { loc?: unknown[]; msg?: string }) => `${String(d.loc?.at(-1) ?? "field")}: ${d.msg ?? "invalid"}`)
+        .join("; ");
+    }
+    throw new ApiError(res.status, err.code ?? "http_error", message, err.details);
+  }
+  return body as T;
+}
+
+export const nexus = {
+  authStatus: () => api<{ initialised: boolean; bootstrap_token_required: boolean }>("/api/v1/auth/status"),
+  login: (email: string, password: string) =>
+    api<{ user: Me }>("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  bootstrap: (b: {
+    workspace_name: string;
+    email: string;
+    display_name: string;
+    password: string;
+    bootstrap_token?: string;
+  }) => api<{ user: Me }>("/api/v1/auth/bootstrap", { method: "POST", body: JSON.stringify(b) }),
+  logout: () => api<void>("/api/v1/auth/logout", { method: "POST" }),
+  me: () => api<Me>("/api/v1/users/me"),
+  updateMe: (b: { display_name?: string }) =>
+    api<Me>("/api/v1/users/me", { method: "PATCH", body: JSON.stringify(b) }),
+  changePassword: (current_password: string, new_password: string) =>
+    api<void>("/api/v1/users/me/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  sessions: () => api<AuthSession[]>("/api/v1/users/me/sessions"),
+  revokeSession: (id: string) => api<void>(`/api/v1/users/me/sessions/${id}`, { method: "DELETE" }),
+  users: () => api<Page<User>>("/api/v1/users?limit=200"),
+  createUser: (b: { email: string; display_name: string; password: string; role: string }) =>
+    api<User>("/api/v1/users", { method: "POST", body: JSON.stringify(b) }),
+  updateUser: (id: string, b: { role?: string; status?: string }) =>
+    api<User>(`/api/v1/users/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
+  audit: (q = "") => api<Page<AuditEvent>>(`/api/v1/audit/events${q}`),
+  health: () => api<Health>("/api/v1/system/health/ready"),
+};
+
+// ---------------------------------------------------------------- Phase 2: goals, tasks, agents, chat
+
+export type TaskEvent = {
+  id: string;
+  task_id: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_type: string;
+  actor_id: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+export type Task = {
+  id: string;
+  goal_id: string | null;
+  parent_task_id: string | null;
+  title: string;
+  kind: "plan" | "execute" | "synthesize";
+  agent_name: string | null;
+  step_key: string | null;
+  status: string;
+  priority: number;
+  attempts: number;
+  max_attempts: number;
+  error: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  next_run_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+  depends_on: string[];
+};
+export type Execution = {
+  id: string;
+  task_id: string | null;
+  status: string;
+  model: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+};
+export type TaskDetail = Task & { events: TaskEvent[]; executions: Execution[]; tool_calls: ToolCall[] };
+export type Plan = {
+  understanding: string;
+  clarifications_needed: string[];
+  steps: { key: string; title: string; agent: string; instructions: string; depends_on: string[] }[];
+};
+export type FinalReport = {
+  summary: string;
+  report: string;
+  criteria: { criterion: string; met: boolean; evidence: string }[];
+  next_steps: string[];
+};
+export type Goal = {
+  id: string;
+  title: string;
+  objective: string;
+  success_criteria: string[];
+  constraints: string[];
+  status: string;
+  status_reason: string | null;
+  require_plan_review: boolean;
+  plan: Plan | null;
+  clarifications: { question: string; answer: string }[];
+  final_report: FinalReport | null;
+  conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+  progress: { steps_total: number; steps_done: number; percent: number };
+};
+export type GoalDetail = Goal & { tasks: Task[] };
+export type Agent = {
+  id: string;
+  name: string;
+  display_name: string;
+  type: string;
+  description: string;
+  responsibilities: string;
+  placement: string;
+  capabilities: string[];
+  allowed_tools: string[];
+  assignable: boolean;
+  status: string;
+  enabled: boolean;
+  model_settings: Record<string, unknown>;
+  limits: Record<string, unknown>;
+  last_heartbeat_at: string | null;
+  current_tasks: { id: string; title: string; status: string; goal_id: string | null }[];
+  stats: { executions: number; succeeded: number; failed: number; success_rate: number | null; input_tokens: number; output_tokens: number };
+};
+export type Conversation = { id: string; title: string; channel: string; created_at: string; updated_at: string };
+export type Message = {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  agent_name: string | null;
+  meta: Record<string, unknown>;
+  created_at: string;
+};
+export type GoalInput = {
+  title: string;
+  objective: string;
+  success_criteria?: string[];
+  constraints?: string[];
+  require_plan_review?: boolean;
+  conversation_id?: string;
+};
+
+const post = (body?: unknown) =>
+  ({ method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }) as RequestInit;
+
+export const work = {
+  goals: () => api<Page<Goal>>("/api/v1/goals?limit=200"),
+  goal: (id: string) => api<GoalDetail>(`/api/v1/goals/${id}`),
+  createGoal: (b: GoalInput) => api<GoalDetail>("/api/v1/goals", post(b)),
+  goalAction: (id: string, action: "start" | "pause" | "resume" | "cancel") =>
+    api<GoalDetail>(`/api/v1/goals/${id}/${action}`, post(undefined)),
+  clarify: (id: string, answers: { question: string; answer: string }[]) =>
+    api<GoalDetail>(`/api/v1/goals/${id}/clarify`, post({ answers })),
+  tasks: (q = "") => api<Page<Task>>(`/api/v1/tasks${q}`),
+  task: (id: string) => api<TaskDetail>(`/api/v1/tasks/${id}`),
+  taskAction: (id: string, action: "retry" | "cancel") => api<TaskDetail>(`/api/v1/tasks/${id}/${action}`, post(undefined)),
+  agents: () => api<Agent[]>("/api/v1/agents"),
+  updateAgent: (name: string, b: Record<string, unknown>) =>
+    api<Agent>(`/api/v1/agents/${name}`, { method: "PATCH", body: JSON.stringify(b) }),
+  conversations: () => api<Page<Conversation>>("/api/v1/conversations?limit=100"),
+  createConversation: () => api<Conversation>("/api/v1/conversations", post({})),
+  deleteConversation: (id: string) => api<void>(`/api/v1/conversations/${id}`, { method: "DELETE" }),
+  messages: (id: string) => api<Message[]>(`/api/v1/conversations/${id}/messages`),
+  wsTicket: () => api<{ ticket: string; expires_in: number }>("/api/v1/ws/ticket", post(undefined)),
+};
+
+/** WebSocket URL for an API path. Uses NEXT_PUBLIC_NEXUS_WS_URL when set, otherwise this origin. */
+export function wsUrl(path: string, ticket: string): string {
+  const base =
+    process.env.NEXT_PUBLIC_NEXUS_WS_URL ??
+    (typeof window !== "undefined" ? `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}` : "");
+  return `${base}${path}?ticket=${encodeURIComponent(ticket)}`;
+}
+
+// ---------------------------------------------------------------- Phase 3: tools, approvals, kill switch
+
+export type ToolCall = {
+  id: string;
+  tool_name: string;
+  agent_name: string | null;
+  args: Record<string, unknown>;
+  status: string;
+  policy_decision: { decision?: string; reasons?: string[]; risk_tier?: string };
+  result: Record<string, unknown> | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+};
+export type Approval = {
+  id: string;
+  task_id: string | null;
+  goal_id: string | null;
+  goal_title: string | null;
+  task_title: string | null;
+  tool_name: string;
+  tool_version: string;
+  action_summary: string;
+  reason: string;
+  consequences: string;
+  payload: { args?: Record<string, unknown> } & Record<string, unknown>;
+  payload_hash: string;
+  risk_tier: "T0" | "T1" | "T2" | "T3";
+  requested_by_agent: string;
+  status: string;
+  step_up_required: boolean;
+  approver_id: string | null;
+  approver_name: string | null;
+  decision_note: string | null;
+  expires_at: string;
+  decided_at: string | null;
+  created_at: string;
+};
+export type ToolInfo = {
+  name: string;
+  description: string;
+  risk_tier: string;
+  risk_description: string;
+  required_permissions: string[];
+  requires_approval: boolean;
+  requires_step_up: boolean;
+  configured: boolean;
+  agents: string[];
+};
+export type KillSwitch = { active: boolean; since: string | null; reason: string | null };
+
+export const governance = {
+  approvals: (status = "pending") => api<Page<Approval>>(`/api/v1/approvals?status=${status}&limit=100`),
+  approve: (id: string, b: { payload_hash: string; note?: string; password?: string }) =>
+    api<Approval>(`/api/v1/approvals/${id}/approve`, { method: "POST", body: JSON.stringify(b) }),
+  reject: (id: string, note?: string) =>
+    api<Approval>(`/api/v1/approvals/${id}/reject`, { method: "POST", body: JSON.stringify({ note }) }),
+  tools: () => api<ToolInfo[]>("/api/v1/tools"),
+  killSwitch: () => api<KillSwitch>("/api/v1/system/kill-switch"),
+  setKillSwitch: (active: boolean, reason?: string) =>
+    api<KillSwitch>("/api/v1/system/kill-switch", { method: "POST", body: JSON.stringify({ active, reason }) }),
+};
+
+// ---------------------------------------------------------------- Phase 4: map, memory, knowledge, research
+
+export type MapNode = {
+  id: string;
+  type: "user" | "orchestrator" | "agent" | "policy_gate" | "auditor" | "gateway" | "local_node" | string;
+  label: string;
+  placement: "cloud" | "sandbox" | "local" | string;
+  status: string;
+  workload?: number;
+  current_task?: { id: string; title: string; status: string; goal_id: string | null } | null;
+  tools?: string[];
+  last_heartbeat_at?: string | null;
+  stats?: Agent["stats"];
+};
+export type MapEdge = {
+  source: string;
+  target: string;
+  kind: "goal" | "delegation" | "verification" | "action_request" | "authorized_execution" | "leased_job" | string;
+  structural: boolean;
+  task_id?: string | null;
+  goal_id?: string | null;
+  title?: string;
+  status?: string;
+  tool?: string;
+  decision?: string;
+  updated_at?: string;
+};
+export type AgentMap = { nodes: MapNode[]; edges: MapEdge[]; generated_at: string; kill_switch: boolean };
+
+export type Memory = {
+  id: string;
+  content: string;
+  scope: "short_term" | "long_term" | "knowledge";
+  kind: "preference" | "project" | "goal" | "decision" | "fact";
+  private: boolean;
+  source_type: string;
+  source_ref: string | null;
+  confidence: number;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type KnowledgeDoc = {
+  id: string;
+  title: string;
+  mime_type: string;
+  size_bytes: number;
+  status: string;
+  meta: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  created_by_agent: string | null;
+  text_content?: string | null;
+};
+export type SearchHit = { type: "memory" | "document"; id: string; title: string; snippet: string; score: number; meta: Record<string, unknown> };
+export type Source = {
+  id: string;
+  url: string;
+  final_url: string | null;
+  title: string | null;
+  status: string;
+  http_status: number | null;
+  error: string | null;
+  excerpt: string;
+  agent: string | null;
+  task_title: string;
+  goal_id: string | null;
+  goal_title: string | null;
+  fetched_at: string;
+};
+export type MemoryInput = {
+  content: string;
+  kind?: Memory["kind"];
+  scope?: Memory["scope"];
+  private?: boolean;
+  retention_days?: number;
+};
+
+const json = (method: string, body?: unknown) =>
+  ({ method, body: body === undefined ? undefined : JSON.stringify(body) }) as RequestInit;
+
+export const knowledge = {
+  map: (hours = 24) => api<AgentMap>(`/api/v1/agents/map?hours=${hours}`),
+  memories: (q = "") => api<Page<Memory>>(`/api/v1/memory?limit=200${q ? `&q=${encodeURIComponent(q)}` : ""}`),
+  addMemory: (b: MemoryInput) => api<Memory>("/api/v1/memory", json("POST", b)),
+  updateMemory: (id: string, b: Partial<MemoryInput> & { confidence?: number }) => api<Memory>(`/api/v1/memory/${id}`, json("PATCH", b)),
+  deleteMemory: (id: string) => api<void>(`/api/v1/memory/${id}`, json("DELETE")),
+  deleteAllMine: () => api<{ deleted: number }>("/api/v1/memory", json("DELETE")),
+  exportMemory: () => api<{ exported_at: string; count: number; memories: Memory[] }>("/api/v1/memory/export"),
+  documents: () => api<Page<KnowledgeDoc>>("/api/v1/knowledge/documents?limit=200"),
+  document: (id: string) => api<KnowledgeDoc>(`/api/v1/knowledge/documents/${id}`),
+  addDocument: (b: { title: string; content: string; mime_type: string }) =>
+    api<KnowledgeDoc>("/api/v1/knowledge/documents", json("POST", b)),
+  deleteDocument: (id: string) => api<void>(`/api/v1/knowledge/documents/${id}`, json("DELETE")),
+  search: (q: string) => api<{ query: string; results: SearchHit[] }>(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}`),
+  sources: () => api<{ sources: Source[] }>("/api/v1/research/sources"),
+};
