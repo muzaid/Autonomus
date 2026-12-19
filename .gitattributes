@@ -1,0 +1,9 @@
+# Normalise text files to LF in the repository; Git converts per platform on checkout.
+* text=auto
+
+# Files executed or parsed inside Linux containers must keep LF, even on Windows checkouts.
+*.sh text eol=lf
+Dockerfile text eol=lf
+**/Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+*.yml text eol=lf
